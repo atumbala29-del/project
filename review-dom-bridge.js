@@ -39,7 +39,7 @@
    if(!connection||held!==null)return;
    recoveringNow=true;
    
-   safeSend({target:'cv-bg',action:'watchdog-recover',sessionToken}).catch(()=>{});
+   safeSend({target:'cv-bg',action:'watchdog-recover'}).catch(()=>{});
    setTimeout(()=>{
     if(connection){
      recoveringNow=false;
@@ -306,7 +306,7 @@
   return Math.floor(minMs+Math.random()*(maxMs-minMs));
  }
  function scheduleAutoMove(snap,arrow,key){
-  if(!connection||!autoMove.enabled||snap.mode!=='computer'||trustedMoving||autoMoveJob||!arrow?.from||!arrow?.to||lastAutoMoveKey===key)return;
+  if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||!arrow?.from||!arrow?.to||lastAutoMoveKey===key)return;
   if(autoMoveTimer!==null&&pendingAutoKey===key){pendingAutoArrow=arrow;return;}
   clearPendingAutoMove();
   pendingAutoArrow=arrow;pendingAutoKey=key;
@@ -316,7 +316,7 @@
    clearPendingAutoMove();
    if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||held!==null||generation!==eventGeneration||token!==sessionToken||location.href!==boundUrl||lastAutoMoveKey===key||!moveArrow)return;
    const cur=boardSnapshot();
-   if(!cur||cur.mode!=='computer'||!cur.board.isConnected||cur.key!==key)return;
+   if(!cur||!cur.board.isConnected||cur.key!==key)return;
    const piece=pieceAtSquare(cur.placement,moveArrow.from);
    if(!piece)return;
    const moveColor=piece===piece.toUpperCase()?'w':'b';
@@ -545,12 +545,12 @@
    classes.push([color+roleMap[roleKey],'square-'+file+rank]);
   }
   const placement=cvDomPlacement(classes);if(!placement)return null;
-  return {board,placement,orientation,mode:'review',key:placement+'|'+orientation+'|review'};
+  return {board,placement,orientation,mode:'computer',key:placement+'|'+orientation+'|computer'};
  }
  function boardSnapshot(){
   if(cvWorldGameRoute(location.href))return cvWorldSnapshot();
   if(cvLichessRoute(location.href))return cvLichessSnapshot();
-  if(!cvReviewUrl(location.href))return null;
+  if(!cvReviewUrl(location.href)&&!/^\/(?:game|play|analysis)\b/i.test(location.pathname))return null;
   let boards=deepQueryAll('wc-chess-board,chess-board').filter(b=>{const r=b.getBoundingClientRect();return r.width>=100&&r.height>=100;});
   if(boards.length>1){
    const mainBoards=boards.filter(b=>b.closest('#board-layout-chessboard,.board-layout-chessboard,.board-layout-main'));

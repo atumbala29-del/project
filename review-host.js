@@ -4,16 +4,16 @@ let boundTabId=null,boundUrl='',sessionToken='',lockedHintKey='',lockedHint=null
 function resetHintLock(){lockedHintKey='';lockedHint=null;}
 function hintPositionKey(p,s){return p&&s?toFen(p)+'|'+s.orientation:'';}
 function showHint(){if(!hint)return;$('suggestion').textContent=(hint.brilliant?'Brilian !! · ':'Terbaik · ')+hint.notation+' · '+cvGradeScore(hint.score)+' · Depth '+hint.depth+' · '+hint.line.join(' ');}
-let engineInit=null,engineConfig='',phase='',jobs=Promise.resolve(),rootCache=new Map(),lastPlayerStep=null,lastOpponentStep=null,opponentStep=null,opponentMark=null,punishCaptures=[],opponentText='',tabId=null,gradeMark=null,gradeCache=new Map(),patternItems=[],port=null,snapshot=null,position=null,previous=null,worker=null,serial=0,hint=null,tacticalMark=null,gradeText='',attachSerial=0,boardReady=false,lastVerified=null,retryCount=0,retryTimer=null,verifiedPast=[];
+let engineInit=null,engineConfig='',phase='',jobs=Promise.resolve(),rootCache=new Map(),lastPlayerStep=null,lastOpponentStep=null,opponentStep=null,opponentMark=null,punishCaptures=[],opponentText='',tabId=null,gradeMark=null,gradeCache=new Map(),patternItems=[],port=null,snapshot=null,position=null,previous=null,worker=null,serial=0,hint=null,tacticalMark=null,gradeText='',attachSerial=0,boardReady=false,lastVerified=null,retryCount=0,retryTimer=null;
 const maxThreads=Math.max(1,Math.min(32,navigator.hardwareConcurrency||4));
 const settings={autoMove:false,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60};
-try{const saved=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of ['hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof saved[k]==='boolean')settings[k]=saved[k];Object.assign(settings,cvShortcutSettings(saved));if(['realtime','adaptive','final'].includes(saved.hintMode))settings.hintMode=saved.hintMode;if(['detail','coordinates'].includes(saved.voiceFormat))settings.voiceFormat=saved.voiceFormat;if(typeof saved.voiceName==='string'&&/^google\b/i.test(saved.voiceName)&&!/\b(?:male|pria|english)\b/i.test(saved.voiceName)&&saved.voiceName.length<=256)settings.voiceName=saved.voiceName;for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,10,12,15,20,25,30,35,40,50]],['seconds',[1,2,5,10,20,40,60,120]]])if(a.includes(saved[k]))settings[k]=saved[k];}catch{}
-for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,10,12,15,20,25,30,35,40,50]],['seconds',[1,2,5,10,20,40,60,120]]])for(const n of a)$(k).add(new Option(n,n));
+try{const saved=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of ['hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof saved[k]==='boolean')settings[k]=saved[k];Object.assign(settings,cvShortcutSettings(saved));if(['realtime','adaptive','final'].includes(saved.hintMode))settings.hintMode=saved.hintMode;if(['detail','coordinates'].includes(saved.voiceFormat))settings.voiceFormat=saved.voiceFormat;if(typeof saved.voiceName==='string'&&/^google\b/i.test(saved.voiceName)&&!/\b(?:male|pria|english)\b/i.test(saved.voiceName)&&saved.voiceName.length<=256)settings.voiceName=saved.voiceName;for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(saved[k]))settings[k]=saved[k];}catch{}
+for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e)continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceRepeatKey','connectKey','disconnectKey','voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();};}
 function status(s){$('status').textContent=s;}
 function cancel(hard=false){serial++;punishCaptures=[];if(hard){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';phase='';}else if((phase==='hint'||phase==='refine'||(phase==='opponent-grade'&&!settings.gradeOpponent))&&worker)worker.stopSearch();hint=null;tacticalMark=null;}
 function clear(){try{port?.postMessage({type:'clear'});}catch{}}
-function disconnect(){sessionToken='';resetHintLock();gradeMark=null;gradeCache.clear();rootCache.clear();lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';patternItems=[];tabId=null;if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retryCount=0;attachSerial++;boardReady=false;$('confirm').disabled=true;cancel(true);clear();port=null;status('Papan dilepas.');snapshot=position=previous=lastVerified=null;verifiedPast=[];gradeText='';$('disconnect').disabled=true;$('fen').value='';$('engine').textContent='Belum terhubung';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';}
+function disconnect(){sessionToken='';resetHintLock();gradeMark=null;gradeCache.clear();rootCache.clear();lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';patternItems=[];tabId=null;if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retryCount=0;attachSerial++;boardReady=false;$('confirm').disabled=true;cancel(true);clear();port=null;status('Papan dilepas.');snapshot=position=previous=lastVerified=null;gradeText='';$('disconnect').disabled=true;$('fen').value='';$('engine').textContent='Belum terhubung';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';}
 function placement(p){return toFen(p).split(' ')[0];}
 function validFen(fen){
  const p=parseFen(fen);if(checked(p,-p.t))throw Error('Giliran atau posisi raja tidak legal.');
@@ -23,18 +23,14 @@ function validFen(fen){
  if(!snapshot||placement(p)!==snapshot.placement)throw Error('Susunan bidak FEN tidak cocok dengan papan.');
  return p;
 }
-$('confirm').onclick=()=>{try{if(!port||!snapshot||!boardReady)throw Error('Hubungkan papan terlebih dahulu.');if(!$('fen').value.trim())throw Error('FEN masih kosong.');position=validFen($('fen').value);lastVerified=position;verifiedPast=[];previous=null;lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';gradeMark=null;gradeText='';run();}catch(e){status(e.message);}};
+$('confirm').onclick=()=>{try{if(!port||!snapshot||!boardReady)throw Error('Hubungkan papan terlebih dahulu.');if(!$('fen').value.trim())throw Error('FEN masih kosong.');position=validFen($('fen').value);lastVerified=position;previous=null;lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';gradeMark=null;gradeText='';run();}catch(e){status(e.message);}};
 function receive(msg){
  const old=snapshot,wasReady=boardReady;if(old?.key!==msg.key)resetHintLock();if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;if(old?.key!==msg.key)retryCount=0;snapshot=msg;boardReady=true;$('confirm').disabled=false;
- if(old&&old.key===msg.key&&position&&JSON.stringify(old.histories||[])===JSON.stringify(msg.histories||[])){if(!wasReady)run();return;}
+ if(old&&old.key===msg.key&&position){if(!wasReady)run();return;}
  cancel();clear();gradeText='';gradeMark=null;opponentText='';opponentMark=null;opponentStep=null;previous=null;
  const t=cvDomRecover(lastVerified,msg.placement,msg.mode,msg.histories);
  if(t){
   if((!t.steps.length&&msg.placement===BASE_FEN.split(' ')[0])||(old&&old.orientation!==msg.orientation)){lastPlayerStep=null;lastOpponentStep=null;}
-  const prior=lastVerified;
-  if(t.steps.length&&toFen(t.steps[0].before)===BASE_FEN)verifiedPast=t.steps.map(x=>x.before);
-  else if(t.steps.length&&prior&&toFen(t.steps[0].before)===toFen(prior))verifiedPast.push(...t.steps.map(x=>x.before));
-  else if(!prior||toFen(prior)!==toFen(t.position))verifiedPast=[];
   position=t.position;lastVerified=position;
   const steps=t.steps.slice().reverse();
   previous=steps.find(x=>x.before.t===msg.orientation)||lastPlayerStep;
@@ -51,7 +47,7 @@ function receive(msg){
 }
 function paint(){
  if(!port||!snapshot||!position||!boardReady)return;
- const marks=[],team=snapshot.orientation,finished=!!gameOutcome(position,legal(position),historyCounts(position,verifiedPast));
+ const marks=[],team=snapshot.orientation,finished=!!gameOutcome(position,legal(position),null);
  if(!finished&&settings.threat)for(const a of cvTacThreats(position,team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'source'});for(const i of a.targets)marks.push({square:square(i),kind:'target'});}
  // Reverse the defending side to find our own threats, using the same legal exchange criteria.
  if(!finished&&settings.ownThreat)for(const a of cvTacThreats(position,-team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'own-source'});for(const i of a.targets)marks.push({square:square(i),kind:'own-target'});}
@@ -59,7 +55,7 @@ function paint(){
  if(!finished&&settings.gradeOpponent)for(const capture of punishCaptures){marks.push({square:capture.source,kind:'capture-source'});marks.push({square:capture.target,kind:'capture-target'});}
  const recommendation=!finished&&settings.hint&&hint&&position.t===team?{from:square(hint.move[0]),to:square(hint.move[1]),brilliant:!!hint.brilliant,promotion:hint.move[2]||''}:null;
  const arrow=settings.hintArrow?recommendation:null;
- const autoMoveRecommendation=settings.autoMove&&snapshot.mode==='computer'?recommendation:null;
+ const autoMoveRecommendation=settings.autoMove?recommendation:null;
  const voice=settings.hintVoice&&recommendation?cvDomVoiceMove(position,hint.move,hint.notation):null;
  try{port.postMessage({type:'marks',key:snapshot.key,marks,arrow,autoMoveRecommendation,voice,voiceRepeatKey:settings.voiceRepeatKey,voiceName:settings.voiceName,voiceFormat:settings.voiceFormat,grade:settings.grade&&gradeMark&&position.b[index(gradeMark.square)]===gradeMark.piece?gradeMark:null,opponentGrade:settings.gradeOpponent&&opponentMark&&position.b[index(opponentMark.square)]===opponentMark.piece?opponentMark:null});}catch{}
 }
@@ -112,7 +108,7 @@ function run(){
  if(!port||!snapshot||!position||!boardReady)return;
  status('Papan terhubung · '+(snapshot.mode==='computer'?'Lawan Bot':'Analisis')+' · '+(snapshot.orientation===1?'Putih':'Hitam')+' di bawah');
  const id=serial,p=position,prev=previous;
- const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice||settings.autoMove)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,historyCounts(p,verifiedPast));
+ const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice||settings.autoMove)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,null);
  const finalMode=settings.hintMode==='final',adaptiveMode=settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
  if(!finalMode||lockedHintKey!==lockKey)resetHintLock();
  if(finalMode&&wantHint&&lockedHint)hint=lockedHint;
@@ -191,7 +187,7 @@ function applySettings(next){
  for(const k of ['autoMove','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
  Object.assign(settings,cvShortcutSettings({...settings,...next}));if(['detail','coordinates'].includes(next.voiceFormat))settings.voiceFormat=next.voiceFormat;
  if(typeof next.voiceName==='string'&&next.voiceName.length<=256&&(next.voiceName==='auto-id'||(/^google\b/i.test(next.voiceName)&&!/\b(?:male|pria|english)\b/i.test(next.voiceName))))settings.voiceName=next.voiceName;
- for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,10,12,15,20,25,30,35,40,50]],['seconds',[1,2,5,10,20,40,60,120]]])if(a.includes(next[k]))settings[k]=next[k];
+ for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(next[k]))settings[k]=next[k];
 }
 function state(){return {ok:true,tabId,boundTabId,boundUrl,sessionToken,ready:boardReady,settings:{...settings},fen:$('fen').value,status:$('status').textContent,engine:$('engine').textContent,suggestion:$('suggestion').textContent,lastGrade:$('lastGrade').textContent,opponentGrade:$('opponentGrade').textContent,patterns:patternItems.map(x=>x.title+' · '+x.detail)};}
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
@@ -218,7 +214,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
    if(event.type==='position'){try{receive(event);}catch(e){boardReady=false;cancel();clear();status('Gagal membaca posisi: '+e.message);}}
    else if(event.type==='changing'||event.type==='unavailable'){boardReady=false;cancel();clear();$('suggestion').textContent='Menunggu posisi stabil…';}
   }
-  if(msg.action==='settings'){applySettings(msg.settings);run();}
+  if(msg.action==='settings'){applySettings(msg.settings);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();}
   if(msg.action==='confirm'){$('fen').value=msg.fen;$('confirm').onclick();}
   if(msg.action==='pattern'&&patternItems[msg.index]){tacticalMark=patternItems[msg.index];paint();}
   reply({ok:true});
