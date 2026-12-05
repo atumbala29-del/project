@@ -7,48 +7,23 @@ function isDeadReceiverError(err){
  const m=String(err||'').toLowerCase();
  return m.includes('receiving end does not exist')||m.includes('message port closed')||m.includes('could not establish connection');
 }
-async function ensureHost(returnTabId=null){
- const hostUrl=page('review-host.html');
- const existing=await chrome.tabs.query({url:hostUrl}).catch(()=>[]);
- const alive=existing.filter(t=>!t.discarded&&t.status!=='unloaded');
- if(alive.length){
-  const probe=await hostRaw('state',{},900);
-  if(probe&&!probe.timedOut&&!isDeadReceiverError(probe.error))return;
- }
- for(const t of existing){
-  if(t.id!=null)await chrome.tabs.remove(t.id).catch(()=>{});
- }
- if(!creating){
-  creating=(async()=>{
-   const fallbackTab=returnTabId==null?await activeTab():null;
-   const targetBackId=returnTabId??fallbackTab?.id??null;
-   const bounceBack=()=>{
-    if(targetBackId!=null)chrome.tabs.update(targetBackId,{active:true}).catch(()=>{});
-   };
-   const onAct=info=>{
-    if(targetBackId!=null&&info.tabId!==targetBackId)bounceBack();
-   };
-   chrome.tabs.onActivated.addListener(onAct);
-   try{
-    const created=await chrome.tabs.create({url:hostUrl,active:false});
-    if(created?.id!=null)chrome.tabs.update(created.id,{autoDiscardable:false}).catch(()=>{});
-    bounceBack();
-    setTimeout(bounceBack,60);
-    setTimeout(bounceBack,180);
-    await new Promise(resolve=>{
-     let done=false;
-     const finish=()=>{if(done)return;done=true;chrome.tabs.onUpdated.removeListener(onUpd);resolve();};
-     const onUpd=(id,info)=>{if(id===created.id&&info.status==='complete')finish();};
-     chrome.tabs.onUpdated.addListener(onUpd);
-     setTimeout(finish,3000);
-    });
-    bounceBack();
-   }finally{
-    chrome.tabs.onActivated.removeListener(onAct);
-   }
-  })().finally(()=>{creating=null;});
- }
- await creating;
+async function hasHost(){
+ return (await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[page('review-host.html')]})).length>0;
+}
+async function closeLegacyHostTabs(){
+ const tabs=await chrome.tabs.query({url:page('review-host.html')}).catch(()=>[]);
+ await Promise.all(tabs.filter(t=>t.id!=null).map(t=>chrome.tabs.remove(t.id).catch(()=>{})));
+}
+chrome.runtime.onInstalled.addListener(()=>{closeLegacyHostTabs().catch(console.error);});
+chrome.runtime.onStartup.addListener(()=>{closeLegacyHostTabs().catch(console.error);});
+async function ensureHost(){
+ if(creating)return creating;
+ creating=(async()=>{
+  await closeLegacyHostTabs();
+  if(await hasHost())return;
+  await chrome.offscreen.createDocument({url:'review-host.html',reasons:['WORKERS'],justification:'Run the Stockfish worker independently of the side panel without creating a browser tab.'});
+ })().finally(()=>{creating=null;});
+ return creating;
 }
 function hostRaw(action,data={},timeoutMs=3500){
  return new Promise(resolve=>{
@@ -80,12 +55,9 @@ async function recoverHost(){
  if(recoveringHost)return recoveringHost;
  recoveringHost=(async()=>{
   try{
-   const hostUrl=page('review-host.html');
-   const existing=await chrome.tabs.query({url:hostUrl}).catch(()=>[]);
-   for(const t of existing){
-    if(t.id!=null)await chrome.tabs.remove(t.id).catch(()=>{});
-   }
-   await ensureHost(activeSession?.tabId??null);
+   if(creating)await creating;
+   if(await hasHost())await chrome.offscreen.closeDocument();
+   await ensureHost();
    if(activeSession){
     await hostRaw('start',{tabId:activeSession.tabId,url:activeSession.url,settings:activeSession.settings,sessionToken:activeSession.sessionToken},3500);
     if(activeSession.lastPositionEvent){
@@ -99,8 +71,9 @@ async function recoverHost(){
  return recoveringHost;
 }
 async function host(action,data={}){
+ if(['stop','ended'].includes(action)&&!await hasHost())return {ok:true};
  const res=await hostRaw(action,data,3500);
- if((res?.timedOut||isDeadReceiverError(res?.error))&&action!=='state'){
+ if((res?.timedOut||isDeadReceiverError(res?.error))&&['event','settings','start','confirm','pattern'].includes(action)&&activeSession){
   await recoverHost().catch(()=>{});
   if(activeSession&&(action==='event'||action==='settings'||action==='start')){
    return hostRaw(action,data,3500);
@@ -262,12 +235,12 @@ async function connect(tab,settings,resume=false,shortcut=false){
 async function stopSession(){
  const prev=activeSession;
  activeSession=null;
- const existing=await chrome.tabs.query({url:page('review-host.html')}).catch(()=>[]);
- const old=existing.length?await host('state'):{};
+ const existing=await hasHost();
+ const old=existing?await host('state'):{};
  stopVoice();appliedStockfishTier='';lastClockSeconds=null;
  const targetId=prev?.tabId??old?.tabId??old?.boundTabId;
  if(targetId!=null)await board(targetId,'stop',{retain:true});
- if(existing.length)await host('stop',{retain:true});
+ if(existing)await host('stop',{retain:true});
  return {ok:true};
 }
 const cvShortcutPages=["https://chess.com/*","https://www.chess.com/*","https://m.chess.com/*","https://worldchess.com/*","https://www.worldchess.com/*","https://lichess.org/*","https://www.lichess.org/*"];
@@ -392,44 +365,12 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
    }
    return {ok:false};
   }
-  if(fromBoard&&msg.action==='hud-state'&&sender.frameId===0){
-   const existing=await chrome.tabs.query({url:page('review-host.html')}).catch(()=>[]);
-   const st=existing.length?await hostRaw('state',{},1000):null;
-   const isConn=(activeSession?.tabId===sender.tab.id&&activeSession?.url===sender.tab.url)||(st?.tabId===sender.tab.id&&st?.boundUrl===sender.tab.url);
-   return {ok:true,connected:isConn,autoMove:autoMoveState};
-  }
-  if(fromBoard&&msg.action==='hud-connect'&&sender.frameId===0){
-   return sessionAction(async()=>{
-    const existing=await chrome.tabs.query({url:page('review-host.html')}).catch(()=>[]);
-    const st=existing.length?await host('state'):null;
-    return connect(sender.tab,userBaseSettings||st?.settings);
-   });
-  }
-  if(fromBoard&&msg.action==='hud-stop'&&sender.frameId===0){
-   return sessionAction(stopSession);
-  }
-  if(fromBoard&&msg.action==='hud-toggle-auto'&&sender.frameId===0){
-   const existing=await chrome.tabs.query({url:page('review-host.html')}).catch(()=>[]);
-   const st=existing.length?await host('state'):null;
-   autoMoveState.enabled=!autoMoveState.enabled;
-   if(userBaseSettings)userBaseSettings.autoMove=autoMoveState.enabled;
-   if((activeSession?.tabId??st?.tabId)===sender.tab.id){
-    await ensureHost(sender.tab.id);
-    const dyn=resolveDynamicHostSettings(lastClockSeconds,st?.settings);
-    appliedStockfishTier=dyn.tier;
-    if(activeSession)activeSession.settings=dyn.settings;
-    await host('settings',{settings:dyn.settings});
-    await board(sender.tab.id,'local-auto',{subAction:'set',...autoMoveState});
-   }
-   return {ok:true,autoMove:autoMoveState};
-  }
   if(fromBoard&&msg.action==='notice'&&sender.frameId===0){
    await ensureHost(sender.tab.id);
    return host('notice',{text:String(msg.text||'')});
   }
   if(fromBoard&&msg.action==='shortcut-config'&&sender.frameId===0){
-   const existing=await chrome.tabs.query({url:page('review-host.html')}).catch(()=>[]);
-   if(!existing.length)return {ok:true,shortcuts:cvShortcutSettings(userBaseSettings||{})};
+   if(!await hasHost())return {ok:true,shortcuts:cvShortcutSettings(userBaseSettings||{})};
    const st=await host('state');
    return {ok:true,shortcuts:cvShortcutSettings(st?.settings||{})};
   }

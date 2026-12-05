@@ -9,7 +9,8 @@
     "storage",
     "tts",
     "tabs",
-    "sidePanel"
+    "sidePanel",
+    "offscreen"
   ],
   "host_permissions": [
     "https://chess.com/*",
@@ -50,5 +51,6 @@
   ],
   "side_panel": {
     "default_path": "review-panel.html"
-  }
+  },
+  "minimum_chrome_version": "116"
 }
