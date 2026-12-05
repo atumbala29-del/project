@@ -195,18 +195,18 @@ function resolveDynamicHostSettings(clockSeconds,fallbackSettings){
  const isAndroid=/Android/i.test(navigator.userAgent||'');
  const mobileCap=isAndroid?{hintMode:'realtime',depth:Math.min(Number(base.depth)||12,12),seconds:Math.min(Number(base.seconds)||2,2)}:{};
  if(!autoMoveState.dynamicTimer||typeof clockSeconds!=='number'||!Number.isFinite(clockSeconds)){
-  return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced,autoMove:automatic}};
+  return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced,autoMove:automatic,instant:false}};
  }
  const thr=Math.max(5,Number(autoMoveState.dynamicThreshold)||30);
  if(clockSeconds<=thr){
-  return {tier:'critical',settings:{...base,hint:hintForced,autoMove:automatic,hintMode:'realtime',depth:8,seconds:1}};
+  return {tier:'critical',settings:{...base,hint:hintForced,autoMove:automatic,instant:true,hintMode:'realtime',depth:8,seconds:1}};
  }
  if(clockSeconds<=thr*2){
   const midDepth=Math.min(Number(base.depth)||12,10);
   const midSeconds=Math.min(Number(base.seconds)||2,2);
-  return {tier:'medium',settings:{...base,hint:hintForced,autoMove:automatic,hintMode:'realtime',depth:midDepth,seconds:midSeconds}};
+  return {tier:'medium',settings:{...base,hint:hintForced,autoMove:automatic,instant:false,hintMode:'realtime',depth:midDepth,seconds:midSeconds}};
  }
- return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced,autoMove:automatic}};
+ return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced,autoMove:automatic,instant:false}};
 }
 function sessionAction(fn){const result=sessionJobs.catch(()=>{}).then(fn);sessionJobs=result.catch(()=>{});return result;}
 async function connect(tab,settings,resume=false,shortcut=false){

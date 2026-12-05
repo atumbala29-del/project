@@ -6,12 +6,12 @@ function hintPositionKey(p,s){return p&&s?toFen(p)+'|'+s.orientation:'';}
 function showHint(){if(!hint)return;$('suggestion').textContent=(hint.brilliant?'Brilian !! · ':'Terbaik · ')+hint.notation+' · '+cvGradeScore(hint.score)+' · Depth '+hint.depth+' · '+hint.line.join(' ');}
 let engineInit=null,engineConfig='',phase='',jobs=Promise.resolve(),rootCache=new Map(),lastPlayerStep=null,lastOpponentStep=null,opponentStep=null,opponentMark=null,punishCaptures=[],opponentText='',tabId=null,gradeMark=null,gradeCache=new Map(),patternItems=[],port=null,snapshot=null,position=null,previous=null,worker=null,serial=0,hint=null,tacticalMark=null,gradeText='',attachSerial=0,boardReady=false,lastVerified=null,retryCount=0,retryTimer=null;
 const maxThreads=Math.max(1,Math.min(32,navigator.hardwareConcurrency||4));
-const settings={autoMove:false,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60};
+const settings={autoMove:false,instant:false,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60};
 try{const saved=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of ['hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof saved[k]==='boolean')settings[k]=saved[k];Object.assign(settings,cvShortcutSettings(saved));if(['realtime','adaptive','final'].includes(saved.hintMode))settings.hintMode=saved.hintMode;if(['detail','coordinates'].includes(saved.voiceFormat))settings.voiceFormat=saved.voiceFormat;if(typeof saved.voiceName==='string'&&/^google\b/i.test(saved.voiceName)&&!/\b(?:male|pria|english)\b/i.test(saved.voiceName)&&saved.voiceName.length<=256)settings.voiceName=saved.voiceName;for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(saved[k]))settings[k]=saved[k];}catch{}
 for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e)continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceRepeatKey','connectKey','disconnectKey','voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();};}
 function status(s){$('status').textContent=s;}
-function cancel(hard=false){serial++;punishCaptures=[];if(hard){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';phase='';}else if((phase==='hint'||phase==='refine'||(phase==='opponent-grade'&&!settings.gradeOpponent))&&worker)worker.stopSearch();hint=null;tacticalMark=null;}
+function cancel(hard=false){serial++;punishCaptures=[];if(hard){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';phase='';}else if((phase==='hint'||phase==='refine'||(settings.instant&&(phase==='grade'||phase==='opponent-grade'))||(phase==='opponent-grade'&&!settings.gradeOpponent))&&worker)worker.stopSearch();hint=null;tacticalMark=null;}
 function clear(){try{port?.postMessage({type:'clear'});}catch{}}
 function disconnect(){sessionToken='';resetHintLock();gradeMark=null;gradeCache.clear();rootCache.clear();lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';patternItems=[];tabId=null;if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retryCount=0;attachSerial++;boardReady=false;$('confirm').disabled=true;cancel(true);clear();port=null;status('Papan dilepas.');snapshot=position=previous=lastVerified=null;gradeText='';$('disconnect').disabled=true;$('fen').value='';$('engine').textContent='Belum terhubung';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';}
 function placement(p){return toFen(p).split(' ')[0];}
@@ -107,7 +107,7 @@ function run(){
  cancel();clear();$('suggestion').textContent='';$('lastGrade').textContent=settings.grade?gradeText:'';$('opponentGrade').textContent=settings.gradeOpponent?opponentText:'';
  if(!port||!snapshot||!position||!boardReady)return;
  status('Papan terhubung · '+(snapshot.mode==='computer'?'Lawan Bot':'Analisis')+' · '+(snapshot.orientation===1?'Putih':'Hitam')+' di bawah');
- const id=serial,p=position,prev=previous;
+ const id=serial,p=position,prev=previous,instant=settings.instant===true;
  const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice||settings.autoMove)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,null);
  const finalMode=settings.hintMode==='final',adaptiveMode=settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
  if(!finalMode||lockedHintKey!==lockKey)resetHintLock();
@@ -121,13 +121,13 @@ function run(){
   const step=task.step,key=gradeKey(step);
   task.key=key;task.fast=gradeCache.get(key)||cvFastRootGrade(step,rootCache.get(toFen(step.before)));
   if(task.fast)rememberGrade(key,task.fast);
-  displayGrade(step,task.fast||{kind:'pending'},task.opponent);
+  displayGrade(step,task.fast||{kind:instant?'unrated':'pending'},task.opponent);
  }
  try{renderPatterns();paint();}catch(e){status('Deteksi pola gagal: '+e.message);}
  if(hint)showHint();
  else if(searchHint)$('suggestion').textContent=finalMode?'Stockfish sedang mencari langkah final…':adaptiveMode?'Stockfish sedang mencari hasil awal yang lebih matang…':'Stockfish sedang mencari langkah terbaik…';
  else if(settings.hint&&(settings.hintArrow||settings.hintVoice)&&p.t!==snapshot.orientation)$('suggestion').textContent='Menunggu giliran sisi bawah.';
- if(!searchHint&&tasks.every(x=>x.fast)){ $('engine').textContent='Analisis siap';return;}
+ if(!searchHint&&(instant||tasks.every(x=>x.fast))){ $('engine').textContent='Analisis siap';return;}
  jobs=jobs.catch(()=>{}).then(async()=>{
   if(id!==serial||!port)return;
   let w=null;
@@ -135,7 +135,8 @@ function run(){
    $('engine').textContent=worker&&!worker.closed?'Stockfish 19 · Siap':'Memuat Stockfish 19…';
    w=await getEngine();if(id!==serial)return;
    $('engine').textContent=w.name+' · '+w.resources.threads+' thread · '+w.resources.hash+' MB'+(w.resources.threads!==w.resources.requested?' · diminta '+w.resources.requested+' (isolasi WASM tidak aktif)':'');
-   for(const task of tasks){
+   // In critical time, current-position advice must not queue behind grading.
+   for(const task of (instant?[]:tasks)){
     const {step:prev,key,opponent}=task;
     let g=gradeCache.get(key)||cvFastRootGrade(prev,rootCache.get(toFen(prev.before)));
     if(!g){
@@ -159,13 +160,16 @@ function run(){
      hint=v;showHint();try{paint();}catch{}
     };
     const progress=finalMode?undefined:r=>publish(r);
-    const r=await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,records=>{if(worker===w&&!w.closed)cacheRoot(fen,records);});
+    const remember=records=>{if(worker===w&&!w.closed)cacheRoot(fen,records);};
+    // Critical mode uses a single principal variation and publishes the first
+    // legal Stockfish result; normal analysis retains the original MultiPV path.
+    const r=instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
     if(!current())return;
     publish(r,true);
     if(!hint)$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';
    }
    for(const task of tasks){
-    if(settings.seconds<=1||id!==serial)break;
+    if(instant||settings.seconds<=1||id!==serial)break;
     const {step:prev,key,opponent}=task;
     phase='refine';
     const current=gradeCache.get(key);
@@ -184,7 +188,7 @@ function applySettings(next){
  if(!next)return;
  if(['realtime','adaptive','final'].includes(next.hintMode)&&settings.hintMode!==next.hintMode){resetHintLock();settings.hintMode=next.hintMode;}
  if(['depth','seconds','threads','hash'].some(k=>typeof next[k]==='number'&&next[k]!==settings[k]))resetHintLock();
- for(const k of ['autoMove','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
+ for(const k of ['autoMove','instant','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
  Object.assign(settings,cvShortcutSettings({...settings,...next}));if(['detail','coordinates'].includes(next.voiceFormat))settings.voiceFormat=next.voiceFormat;
  if(typeof next.voiceName==='string'&&next.voiceName.length<=256&&(next.voiceName==='auto-id'||(/^google\b/i.test(next.voiceName)&&!/\b(?:male|pria|english)\b/i.test(next.voiceName))))settings.voiceName=next.voiceName;
  for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,10,12,15,20,25,30,35,40,50]],['seconds',[1,2,5,10,20,40,60,120]]])if(a.includes(next[k]))settings[k]=next[k];

@@ -3,7 +3,7 @@
  document.getElementById('cv-mobile-hud')?.remove();
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
- let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
+ let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
  const safeSend=msg=>{
   if(!chrome.runtime?.id)return Promise.reject(new Error('invalidated'));
   try{return chrome.runtime.sendMessage(msg);}catch(e){return Promise.reject(e);}
@@ -205,7 +205,7 @@
  }
  function clearPendingAutoMove(){
   if(autoMoveTimer!==null)clearTimeout(autoMoveTimer);
-  autoMoveTimer=null;pendingAutoArrow=null;pendingAutoKey='';
+  autoMoveTimer=null;pendingAutoArrow=null;pendingAutoKey='';pendingAutoInstant=false;
  }
  function moveJobCurrent(job){
   return autoMoveJob===job&&connection&&autoMove.enabled&&job.generation===eventGeneration&&job.token===sessionToken&&location.href===boundUrl;
@@ -289,17 +289,15 @@
    });
   });
  }
- function getEffectiveAutoMoveDelayMs(){
+ function autoMoveClockTier(clockSec=readBottomClockSeconds()){
+  if(!autoMove.dynamicTimer||!Number.isFinite(clockSec))return 'normal';
+  const thr=Math.max(5,Number(autoMove.dynamicThreshold)||30);
+  return clockSec<=thr?'critical':clockSec<=thr*2?'medium':'normal';
+ }
+ function getEffectiveAutoMoveDelayMs(tier=autoMoveClockTier()){
   const baseMaxSec=Math.max(0,Number(autoMove.maxDelay)||0);
-  let effectiveMaxSec=baseMaxSec;
-  if(autoMove.dynamicTimer){
-   const clockSec=readBottomClockSeconds();
-   const thr=Math.max(5,Number(autoMove.dynamicThreshold)||30);
-   if(clockSec!==null){
-    if(clockSec<=thr)effectiveMaxSec=0;
-    else if(clockSec<=thr*2)effectiveMaxSec=Math.min(baseMaxSec,2);
-   }
-  }
+  if(tier==='critical')return 0;
+  const effectiveMaxSec=tier==='medium'?Math.min(baseMaxSec,2):baseMaxSec;
   if(effectiveMaxSec<=0)return 60;
   const maxMs=effectiveMaxSec*1000;
   const minMs=Math.min(350,Math.floor(maxMs*0.15));
@@ -307,9 +305,10 @@
  }
  function scheduleAutoMove(snap,arrow,key){
   if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||!arrow?.from||!arrow?.to||lastAutoMoveKey===key)return;
-  if(autoMoveTimer!==null&&pendingAutoKey===key){pendingAutoArrow=arrow;return;}
+  const tier=autoMoveClockTier(),instant=tier==='critical';
+  if(autoMoveTimer!==null&&pendingAutoKey===key&&(!instant||pendingAutoInstant)){pendingAutoArrow=arrow;return;}
   clearPendingAutoMove();
-  pendingAutoArrow=arrow;pendingAutoKey=key;
+  pendingAutoArrow=arrow;pendingAutoKey=key;pendingAutoInstant=instant;
   const generation=eventGeneration,token=sessionToken;
   autoMoveTimer=setTimeout(()=>{
    const moveArrow=pendingAutoArrow;
@@ -329,7 +328,7 @@
    const job={key,from:moveArrow.from,to:moveArrow.to,piece,generation,token,timer:null,release:null};
    autoMoveJob=job;trustedMoving=true;
    try{executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor);}catch{autoMoveIssue='Input Auto Move gagal dijalankan.';finishAutoMove(job,true);}
-  },getEffectiveAutoMoveDelayMs());
+  },getEffectiveAutoMoveDelayMs(tier));
  }
  function normalizeSanFigurines(s){
   return String(s||'').replace(/[♔♚]/g,'K').replace(/[♕♛]/g,'Q').replace(/[♖♜]/g,'R').replace(/[♗♝]/g,'B').replace(/[♘♞]/g,'N').replace(/[♙♟]/g,'');
@@ -574,7 +573,7 @@
   lastAutoMoveKey='';autoMoveIssue='';
   clear();stopFallbackSpeech();
   if(timer!==null)clearInterval(timer);
-  timer=null;connection=false;stable=last=lastHistoryKey='';count=0;committed=null;held=null;invalidSince=0;retry=false;sessionUrl='';voiceBusy=false;repeatArmed=false;keyArmed=mouseArmed=null;
+  timer=null;connection=false;stable=last=lastHistoryKey=lastClockTier='';count=0;committed=null;held=null;invalidSince=0;retry=false;sessionUrl='';voiceBusy=false;repeatArmed=false;keyArmed=mouseArmed=null;
   if(retain!==true){boundUrl='';cachedMoveHistory=[];}
   
   if(chrome.runtime?.id)loadShortcuts();
@@ -602,11 +601,15 @@
   if(++count<2)return;
   const currentHistories=histories();
   const histKey=currentHistories.map(h=>h.join(' ')).join('|');
-  if(last===snap.key&&lastHistoryKey===histKey&&!retry)return;
+  const clockSeconds=readBottomClockSeconds(),clockTier=autoMoveClockTier(clockSeconds);
+  // Re-arm an already scheduled recommendation at the critical threshold.
+  if(clockTier==='critical'&&autoMoveTimer!==null&&!pendingAutoInstant&&pendingAutoKey===snap.key&&pendingAutoArrow)scheduleAutoMove(snap,pendingAutoArrow,pendingAutoKey);
+  // Notify the host even if the board hasn't changed when a clock tier changes.
+  if(last===snap.key&&lastHistoryKey===histKey&&lastClockTier===clockTier&&!retry)return;
   retry=false;
   if(last!==snap.key){clear();clearPendingAutoMove();if(lastAutoMoveKey!==snap.key){lastAutoMoveKey='';autoMoveIssue='';}}
-  last=snap.key;lastHistoryKey=histKey;committed=snap;
-  emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds:readBottomClockSeconds()});
+  last=snap.key;lastHistoryKey=histKey;lastClockTier=clockTier;committed=snap;
+  emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds});
  }
  function mark(message){
   clearPaintWatchdog();
