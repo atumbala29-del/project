@@ -95,15 +95,7 @@ function board(tabId,action,data={}){
   }
  });
 }
-async function activeTab(){
- const cur=(await chrome.tabs.query({active:true,currentWindow:true}).catch(()=>[]))[0];
- if(cur?.url&&cvCandidateUrl(cur.url))return cur;
- const all=await chrome.tabs.query({}).catch(()=>[]);
- const candidates=all.filter(t=>t.url&&cvCandidateUrl(t.url));
- if(!candidates.length)return cur;
- candidates.sort((a,b)=>(b.lastAccessed||0)-(a.lastAccessed||0));
- return candidates[0];
-}
+async function activeTab(){return (await chrome.tabs.query({active:true,currentWindow:true}).catch(()=>[]))[0]||null;}
 async function validTab(id){try{const t=await chrome.tabs.get(id);return cvCandidateUrl(t.url||'');}catch{return false;}}
 let voiceTab=null,voiceKey='',voiceEpoch=0,voiceBusy=false,voiceSerial=0,repeatPending=false,sessionJobs=Promise.resolve(),indonesianVoices=[],autoMoveState={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},userBaseSettings=null,appliedStockfishTier='',lastClockSeconds=null;
 function cvIndonesianVoices(voices){
@@ -228,14 +220,15 @@ async function connect(tab,settings,resume=false,shortcut=false){
  lastClockSeconds=null;
  const dyn=resolveDynamicHostSettings(null,chosen);
  activeSession={tabId:tab.id,url:tab.url,settings:dyn.settings,sessionToken,lastPositionEvent:null};
- await host('start',{tabId:tab.id,url:tab.url,settings:dyn.settings,sessionToken});
+ const hostStarted=await host('start',{tabId:tab.id,url:tab.url,settings:dyn.settings,sessionToken});
+ if(!hostStarted?.ok){activeSession=null;throw Error(hostStarted?.error||'Host Stockfish belum siap.');}
  const started=await board(tab.id,'start',{shortcuts:cvShortcutSettings(chosen),sessionToken,autoMove:autoMoveState});
  if(!started?.ok){activeSession=null;await host('stop');throw Error(started?.error||'Papan tidak dapat dihubungkan.');}
  return {ok:true};
 }
 async function stopSession(){
  const prev=activeSession;
- activeSession=null;
+ activeSession=null;autoMoveState.enabled=false;if(userBaseSettings)userBaseSettings.autoMove=false;
  const existing=await hasHost();
  const old=existing?await host('state'):{};
  stopVoice();appliedStockfishTier='';lastClockSeconds=null;
@@ -328,7 +321,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
      const r=await board(tab.id,'local-auto',{subAction:'state'});
      if(r?.ok)return {...autoMoveState,...r,status:r.issue||autoMoveStatusText({...autoMoveState,...r})};
     }
-    return {ok:true,...autoMoveState,status:autoMoveState.enabled?'Auto Move siap · Klik Connect untuk mulai.':'Siap diaktifkan di Chess.com, World Chess, atau Lichess.'};
+    return {ok:true,...autoMoveState,enabled:false,status:'Belum ada sesi latihan terhubung.'};
    }
    if(msg.action==='panel-shortcut'){
     return sessionAction(async()=>{
@@ -362,7 +355,8 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   }
   if(fromBoard&&msg.action==='watchdog-recover'&&sender.frameId===0){
    if(activeSession&&activeSession.tabId===sender.tab.id){
-    await recoverHost();
+    const state=await hostRaw('state');
+    if(!state?.ok||state.sessionToken!==activeSession?.sessionToken)await recoverHost();
     return {ok:true};
    }
    return {ok:false};
@@ -414,6 +408,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     baseSettings=st?.settings;
    }
    if(id!==expectedId||!msg.sessionToken||msg.sessionToken!==expectedToken)return {ok:false};
+    if(!activeSession)activeSession={tabId:id,url:sender.tab.url,settings:baseSettings,sessionToken:expectedToken,lastPositionEvent:null};
    if(!await validTab(id)){if(voiceTab===id)stopVoice();activeSession=null;await host('ended',{tabId:id});return {ok:false};}
    if((voiceTab===null||voiceTab===id)&&['position','changing','unavailable','practice-ended'].includes(msg.event?.type))stopVoice();
    if(msg.event?.type==='practice-ended'){lastClockSeconds=null;activeSession=null;await host('ended',{tabId:id});return {ok:false};}
@@ -458,7 +453,7 @@ chrome.tabs.onRemoved.addListener(id=>{
 chrome.tabs.onUpdated.addListener((id,change,tab)=>{
  if(change.status==='loading'||change.url){
   if(voiceTab===id)stopVoice();
-  if(activeSession?.tabId===id&&change.url&&change.url!==activeSession.url)activeSession=null;
+  if(activeSession?.tabId===id){activeSession=null;autoMoveState.enabled=false;if(userBaseSettings)userBaseSettings.autoMove=false;}
   host('ended',{tabId:id});
  }
  if(change.status==='complete'&&cvShortcutSite(tab?.url||'')){
