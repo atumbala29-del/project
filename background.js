@@ -295,6 +295,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     if(!tab?.id||!cvCandidateUrl(tab.url||''))return {ok:false,error:'Buka Chess.com, World Chess, atau Lichess terlebih dahulu.'};
     const st=await host('state');
     if(msg.subAction==='set'){
+     if(msg.enabled&&cvReviewMode(tab.url)==='review')return {ok:false,error:'Auto Move hanya tersedia pada latihan bot terverifikasi atau Studio lokal.'};
      if(msg.settings)userBaseSettings={...msg.settings};
      const nextMax=Number.isFinite(Number(msg.maxDelay))?Math.max(0,Number(msg.maxDelay)):autoMoveState.maxDelay;
      const nextDyn=typeof msg.dynamicTimer==='boolean'?msg.dynamicTimer:autoMoveState.dynamicTimer;
@@ -354,7 +355,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
    if(['settings','confirm','pattern'].includes(msg.action))return host(msg.action,{settings:msg.settings,fen:msg.fen,index:msg.index});
   }
   if(fromBoard&&msg.action==='watchdog-recover'&&sender.frameId===0){
-   if(activeSession&&activeSession.tabId===sender.tab.id){
+   if(activeSession&&activeSession.tabId===sender.tab.id&&msg.sessionToken===activeSession.sessionToken){
     const state=await hostRaw('state');
     if(!state?.ok||state.sessionToken!==activeSession?.sessionToken)await recoverHost();
     return {ok:true};

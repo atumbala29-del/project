@@ -1,39 +1,34 @@
 'use strict';
-// Allow any route under chess.com, worldchess.com, and lichess.org.
+// Explicit bot practice and standalone analysis only.
 function cvReviewMode(url){
+ try{const u=new URL(url);return /^\/analysis(?:\/|$)/i.test(u.pathname)?'review':'computer';}catch{return 'review';}
+}
+function cvChessPracticeUrl(url){
  try{
   const u=new URL(url);
-  return /^\/analysis\b/i.test(u.pathname)?'review':'computer';
- }catch{return 'computer';}
+  if(u.protocol!=='https:'||u.username||u.password||!/^(?:(?:www|m)\.)?chess\.com$/i.test(u.hostname))return false;
+  if(!/^\/play\/computer(?:\/[a-z0-9][a-z0-9._-]*)?\/?$/i.test(u.pathname))return false;
+  const seen=new Set();
+  for(const [k,v] of u.searchParams){
+   if(seen.has(k)||!(k==='fresh'&&/^(true|false)$/.test(v)||k==='bot'&&/^[a-z0-9._-]{1,80}$/i.test(v)))return false;
+   seen.add(k);
+  }
+  return true;
+ }catch{return false;}
 }
 function cvReviewUrl(url){
  try{
   const u=new URL(url);
-  return u.protocol==='https:'&&/^(?:(?:www|m)\.)?chess\.com$/i.test(u.hostname)&&/^\/(?:game\/(?:live\/|daily\/|computer\/)?\d+|play\/(?:online|computer)|analysis\/game\/)/i.test(u.pathname);
+  return cvChessPracticeUrl(url)||(u.protocol==='https:'&&!u.username&&!u.password&&/^(?:(?:www|m)\.)?chess\.com$/i.test(u.hostname)&&/^\/analysis\/?$/.test(u.pathname)&&!u.search);
  }catch{return false;}
 }
 function cvWorldGameRoute(url){
- try{
-  const u=new URL(url);
-  return u.protocol==='https:'&&/(?:^|\.)worldchess\.com$/.test(u.hostname)&&!u.username&&!u.password;
- }catch{return false;}
+ try{const u=new URL(url);return u.protocol==='https:'&&/^(?:www\.)?worldchess\.com$/i.test(u.hostname)&&!u.username&&!u.password&&/^\/game\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(u.pathname);}catch{return false;}
 }
 function cvLichessRoute(url){
- try{
-  const u=new URL(url);
-  return u.protocol==='https:'&&/(?:^|\.)lichess\.org$/.test(u.hostname)&&!u.username&&!u.password;
- }catch{return false;}
+ try{const u=new URL(url);return u.protocol==='https:'&&/^(?:www\.)?lichess\.org$/i.test(u.hostname)&&!u.username&&!u.password&&/^\/analysis(?:\/standard)?\/?$/.test(u.pathname)&&!u.search;}catch{return false;}
 }
-function cvCandidateUrl(url){
- try{
-  const u=new URL(url);
-  if(u.protocol!=='https:')return false;
-  if(/^(?:www\.)?lichess\.org$/i.test(u.hostname))return /^\/[a-zA-Z0-9]{8,12}(?:\/(?:white|black))?\/?$/.test(u.pathname)||/^\/(?:analysis|training|practice)\b/i.test(u.pathname);
-  if(/^(?:www\.)?worldchess\.com$/i.test(u.hostname))return /^\/game\//i.test(u.pathname);
-  if(/^(?:(?:www|m)\.)?chess\.com$/i.test(u.hostname))return /^\/(?:game\/(?:live\/|daily\/|computer\/)?\d+|play\/(?:online|computer)|analysis\/game\/)/i.test(u.pathname);
-  return false;
- }catch{return false;}
-}
+function cvCandidateUrl(url){return cvReviewUrl(url)||cvWorldGameRoute(url)||cvLichessRoute(url);}
 function cvShortcutSite(url){
  try{
   const u=new URL(url);

@@ -5,7 +5,14 @@ function cvWorldVisible(e){
  const s=getComputedStyle(e);return s.visibility==='visible'&&s.display!=='none'&&e.closest('[aria-hidden="true"]')===null;
 }
 function cvWorldPracticeUi(){
- return cvWorldGameRoute(location.href);
+ if(!cvWorldGameRoute(location.href))return false;
+ const nodes=Array.from(document.querySelectorAll('button,[role="button"],[data-component],span')).filter(cvWorldVisible);
+ const labels=nodes.map(e=>[e.textContent,e.getAttribute('aria-label'),e.getAttribute('title')].filter(Boolean).map(x=>x.trim().toLowerCase())).flat();
+ const nonRated=labels.some(x=>/^(non[- ]rated|unrated|tidak berperingkat)$/.test(x));
+ const bot=labels.some(x=>/^(computer|bot|ai opponent|play against computer|lawan bot|komputer)$/.test(x));
+ const hint=labels.some(x=>/^(hint|petunjuk)$/.test(x));
+ const undo=labels.some(x=>/^(undo|takeback|batalkan langkah)$/.test(x));
+ return nonRated&&bot&&hint&&undo;
 }
 // World Chess uses div.cg-board, div.cg-piece and 0x88 square indexes.
 // Coordinate labels are independent of the rotated piece layer.

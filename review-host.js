@@ -59,7 +59,7 @@ function paint(){
  if(!finished&&settings.gradeOpponent)for(const capture of punishCaptures){marks.push({square:capture.source,kind:'capture-source'});marks.push({square:capture.target,kind:'capture-target'});}
  const recommendation=!finished&&settings.hint&&hint&&position.t===team?{from:square(hint.move[0]),to:square(hint.move[1]),brilliant:!!hint.brilliant,promotion:hint.move[2]||''}:null;
  const arrow=settings.hintArrow?recommendation:null;
- const autoMoveRecommendation=settings.autoMove?recommendation:null;
+ const autoMoveRecommendation=settings.autoMove&&snapshot.mode==='computer'?recommendation:null;
  const voice=settings.hintVoice&&recommendation?cvDomVoiceMove(position,hint.move,hint.notation):null;
  try{port.postMessage({type:'marks',key:snapshot.key,marks,arrow,autoMoveRecommendation,voice,voiceRepeatKey:settings.voiceRepeatKey,voiceName:settings.voiceName,voiceFormat:settings.voiceFormat,grade:settings.grade&&gradeMark&&position.b[index(gradeMark.square)]===gradeMark.piece?gradeMark:null,opponentGrade:settings.gradeOpponent&&opponentMark&&position.b[index(opponentMark.square)]===opponentMark.piece?opponentMark:null});}catch{}
 }
