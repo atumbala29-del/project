@@ -1,0 +1,23 @@
+{
+  "repository": {
+    "url": "git://github.com/nmrugg/stockfish.js.git",
+    "type": "git"
+  },
+  "dist": {
+    "shasum": "c557a1b9f075a67f38e01332c6db7472d8df744e",
+    "tarball": "https://registry.npmjs.org/stockfish/-/stockfish-19.0.1.tgz",
+    "fileCount": 15,
+    "integrity": "sha512-bTwsO4e9HAwPBKls1+szcfibmaWRNzTF20rQE/XPdB3LOSoT6XTZDr1zYwriwSRRFT5MkvqrglPmJrKEVXGnyQ==",
+    "signatures": [
+      {
+        "sig": "MEQCIGBAEQNy2RGDxPSc/EOaU0O55c9jKdghKuWZX5NbwDP7AiAyxzQO6nqj1qnzYlSKFaYzEON5nzdAbP6ZuKfzfRJMyQ==",
+        "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+      },
+      {
+        "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+        "sig": "MEQCIGWVfZEhAlGs0KL1K6FEDuCOzKcCmIO38MlVBwHA6byOAiArpCrZmGvCQPAD45qmrII97OJ0PUWgNj+kHIKLEz8fEw=="
+      }
+    ],
+    "unpackedSize": 205116933
+  }
+}

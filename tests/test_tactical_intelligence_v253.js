@@ -1,0 +1,18 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const ctx=vm.createContext({});
+vm.runInContext(['assets/engine.js','assets/opportunity_review.js','assets/tactical_intelligence.js'].map(p=>fs.readFileSync(p,'utf8')).join('\n'),ctx);
+const run=s=>vm.runInContext(s,ctx);
+const analyze=(fen,side)=>run('cvTacAnalyze(parseFen('+JSON.stringify(fen)+'),'+side+',null)');
+assert(analyze('4k3/8/8/3q4/8/2N5/8/4K3 b - - 0 1',-1).threats.some(t=>t.type==='hanging'&&t.targets.includes(run("index('d5')"))));
+const fork=analyze('4k3/8/3r1q2/8/4N3/8/8/4K3 w - - 0 1',1);
+assert(fork.patterns.some(t=>t.type==='fork'&&t.targets.length===2));
+const pin=analyze('4k3/4n3/8/8/8/8/8/K3R3 w - - 0 1',1);
+assert(pin.patterns.some(t=>t.type==='pin'&&t.title==='Ikatan mutlak'));
+const skewer=analyze('7q/6k1/8/8/8/8/1B6/K7 b - - 0 1',1);
+assert(skewer.patterns.some(t=>t.type==='skewer'));
+const check=analyze('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1',1);assert(check.threats.some(t=>t.type==='check'));
+const mate=analyze('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1',-1);assert(mate.threats.some(t=>t.type==='mate'));
+const discovered=run("(()=>{const p=parseFen('q6k/8/8/8/8/8/N7/R3K3 w - - 0 1');return cvTacAfterMove(p,legal(p).find(x=>uc(x)==='a2c3'));})()");assert(discovered.some(t=>t.type==='discovered'));
+assert.equal(run("cvTacOtherTurn(parseFen('4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1'),-1).ep"),-1);
+assert.equal(analyze(run('BASE_FEN'),1).threats.length,0);
+console.log('PASS: legal capture threats, fork, pin, skewer, check, mate-in-one, discovered attack, EP guard');

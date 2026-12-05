@@ -1,0 +1,25 @@
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from PIL import Image
+import json, os, tempfile
+r=Path(__file__).resolve().parent
+with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
+    browser=p.chromium.launch(executable_path=os.environ.get("CHESS_BROWSER","/usr/bin/chromium"), headless=True,
+        args=json.loads(os.environ.get("CHESS_BROWSER_ARGS","[]"))+["--no-sandbox","--allow-file-access-from-files"])
+    page=browser.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True,device_scale_factor=1)
+    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto((r/'assets/index.html').as_uri())
+    page.wait_for_function('document.querySelectorAll(".sq .piece-art").length===32')
+    page.wait_for_function('Array.from(document.images).every(i=>i.complete&&i.naturalWidth>0)')
+    page.evaluate('clearAutomatic();appMode="analyze";refresh();')
+    # Crop the board as a fixture, then embed it in a realistic screenshot with margins.
+    board=Path(tmp)/'board.png';page.locator('#board').screenshot(path=str(board))
+    im=Image.open(board).convert('RGB');scene=Image.new('RGB',(420,700),'#182435');scene.paste(im,((420-im.width)//2,133));fixture=Path(tmp)/'screen.png';scene.save(fixture)
+    page.evaluate('openEditor();openImageImport()');page.locator('#importFile').set_input_files(str(fixture));page.wait_for_function('importData?.crop!==null');print('Auto crop:',page.evaluate('importData.crop'))
+    page.locator('#scanButton').click();page.wait_for_function('importData?.review?.length===64');actual=page.evaluate('importData.review.map(x=>x.p).join("")');expected=page.evaluate('parseFen(BASE_FEN).b.filter((p,i)=>on(i)).join("")');print('Auto detection correct:',sum(a==b for a,b in zip(actual,expected)),'/64');assert actual==expected;print('Detected',actual);print('Expected',expected); print('Board dims',im.size);page.locator('#importFile').set_input_files(str(board));page.wait_for_function('importData?.crop!==null && importData.canvas.width===importData.canvas.height');page.evaluate('fullCropImage()');page.locator('#scanButton').click();page.wait_for_function('importData?.review?.length===64');print('Builtin exact',page.evaluate('importData.review.map(x=>x.p).join("")'))
+    # Precise crop fallback and calibration followed by a second independent position.
+    page.locator('#calFile').set_input_files(str(board));page.wait_for_function('importData?.cal===true');page.evaluate('fullCropImage()');page.locator('#scanButton').click();page.wait_for_function('calibration?.length===32');print('Calibration saved')
+    page.evaluate('closeDialog();cancelEditor();clearAutomatic();game=parseFen("rnbqkbnr/ppp2ppp/8/3pp3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3");resetAnalysis();refresh()');page.wait_for_function('Array.from(document.images).every(i=>i.complete&&i.naturalWidth>0)');position=Path(tmp)/'position.png';page.locator('#board').screenshot(path=str(position));expected=page.evaluate('game.b.filter((p,i)=>on(i)).join("")');page.evaluate('openEditor();openImageImport()');page.locator('#importFile').set_input_files(str(position));page.wait_for_function('importData?.crop!==null');page.evaluate('fullCropImage()');page.locator('#scanButton').click();page.wait_for_function('importData?.review?.length===64');actual=page.evaluate('importData.review.map(x=>x.p).join("")');print('Calibrated detection:',sum(a==b for a,b in zip(actual,expected)),'/64');assert actual==expected,(actual,expected)
+    page.locator('#reviewBoard').scroll_into_view_if_needed();page.screenshot(path=str(Path(tmp)/'import.png'));page.locator('#reviewBoard button').nth(0).click();page.locator('#reviewPalette button').first.click();assert page.evaluate('importData.review[0].p==="."');page.locator('#reviewBoard button').nth(0).click();page.locator('#reviewPalette button').nth(10).click(); # black rook index 10
+    page.locator('button',has_text='Use Position').click();assert page.evaluate('editing && draft.c===0 && draft.ep===-1');print('Review to manual draft PASS');assert page.evaluate('validateDraft(draft)===\"\"');page.screenshot(path=str(Path(tmp)/'editor.png'));page.evaluate('applyEditor()');assert page.evaluate('!editing && game.b.filter((p,i)=>on(i)).join(\"\")')==expected;page.evaluate('boardOrientation=-1;refresh()');page.wait_for_function('Array.from(document.images).every(i=>i.complete&&i.naturalWidth>0)');flipped=Path(tmp)/'flipped.png';page.locator('#board').screenshot(path=str(flipped));page.evaluate('openEditor();openImageImport()');page.locator('#importFile').set_input_files(str(flipped));page.wait_for_function('importData?.crop!==null');page.evaluate('fullCropImage()');page.locator('#imageOrientation').select_option('-1');page.locator('#scanButton').click();page.wait_for_function('importData?.review?.length===64');print('FLIP',page.evaluate('importData.review.map(x=>x.p).join("")'),expected);assert page.evaluate('importData.review.map(x=>x.p).join("")')==expected;print('Flipped board orientation PASS');assert not errors,errors;browser.close()
+

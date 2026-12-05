@@ -1,0 +1,28 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const engine=fs.readFileSync('assets/engine.js','utf8');
+const app=fs.readFileSync('assets/app.js','utf8');
+const start=app.indexOf('const PRACTICE_KEY =');
+const end=app.indexOf('// Chess Vision V1.3 local sound effects.', start);
+if(start<0||end<0)throw Error('Training source not found');
+const ctx=vm.createContext({localStorage:{getItem:()=>null,setItem:()=>{}},botTimeLimit:30000,CLOCK_RESERVE_MS:1250,moveList:Array(18).fill({}),effectiveBotTime:()=>30000,$:()=>({value:'optimal'}),writeHint:()=>{},persistGame:()=>{}});
+vm.runInContext(engine,ctx);
+vm.runInContext(app.slice(start,end),ctx);
+const run = script => vm.runInContext(script,ctx);
+const legalUci = fen=>run(`legal(parseFen(${JSON.stringify(fen)})).map(uc)`);
+const starting='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+assert.equal(run(`(function(){practiceLevel='optimal';const p=parseFen('${starting}'),m=legal(p).find(x=>uc(x)==='e2e4');return uc(choosePracticeMove(p,m,30,0))})()`),'e2e4');
+assert.equal(run(`(function(){practiceLevel='rare';const p=parseFen('${starting}'),m=legal(p).find(x=>uc(x)==='e2e4');return uc(choosePracticeMove(p,m,30,.99))})()`),'e2e4');
+assert.equal(run(`(function(){practiceLevel='moderate';const p=parseFen('${starting}'),m=legal(p).find(x=>uc(x)==='e2e4');return uc(choosePracticeMove(p,m,-300,0))})()`),'e2e4');
+run('effectiveBotTime=()=>2000;');
+assert.equal(run(`(function(){practiceLevel='moderate';const p=parseFen('${starting}'),m=legal(p).find(x=>uc(x)==='e2e4');return uc(choosePracticeMove(p,m,30,0))})()`),'e2e4');
+run('effectiveBotTime=()=>30000;');
+const m=run(`(function(){practiceLevel='moderate';const p=parseFen('${starting}'),m=legal(p).find(x=>uc(x)==='e2e4');return uc(choosePracticeMove(p,m,30,0))})()`);
+assert.ok(legalUci(starting).includes(m),'Training move must be legal');
+const inCheck='4k3/8/8/8/8/8/4r3/4K3 w - - 0 1';
+assert.equal(run(`(function(){practiceLevel='moderate';const p=parseFen('${inCheck}'),m=legal(p)[0];return uc(choosePracticeMove(p,m,30,0))===uc(m)})()`),true);
+const mateDanger='7k/6pp/8/8/8/6q1/6PP/7K w - - 0 1';
+// Forced immediate reply or no legal alternatives should preserve the engine choice.
+const results=run(`(function(){practiceLevel='moderate';const p=parseFen('${mateDanger}');const m=legal(p)[0];return [uc(m),uc(choosePracticeMove(p,m,30,0))]})()`);
+assert.equal(results[0],results[1]);
+console.log('Training tests passed; starting position selected',m);
