@@ -77,7 +77,7 @@ function setupAutoMoveControls(){
    if(moveRow&&moveRow.parentElement)moveRow.parentElement.insertBefore(box,moveRow.nextSibling);
   }
  }
- if(sideRow&&!sideRow.contains($('localAutoMove'))&&!sideRow.contains($('localPractice'))&&!sideRow.contains($('localAutoStatus'))){
+ if(sideRow&&!sideRow.contains($('localAutoMove'))&&!sideRow.contains($('localAutoStatus'))){
   sideRow.remove();
  }else if(sideEl){
   if(sideEl.previousElementSibling&&!sideEl.previousElementSibling.querySelector('input,select,button'))sideEl.previousElementSibling.remove();
@@ -168,7 +168,6 @@ async function changeLocalAuto(){
  }
 }
 $('localAutoMove').onchange=changeLocalAuto;
-$('localPractice').onclick=()=>chrome.tabs.create({url:localStudioUrl});
 setInterval(refreshLocalAuto,600);refreshLocalAuto();
 let captureKey=null,captureModifier=null;
 function renderShortcutButtons(){for(const k of Object.keys(CV_SHORTCUT_DEFAULTS))$(k).textContent=cvShortcutLabel(settings[k]);}
