@@ -5,6 +5,8 @@ const thresholdChoices=[10,15,20,30,45,60];
 const settings={hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60,autoMove:false,autoMoveMaxDelay:5,dynamicTimer:true,dynamicThreshold:30};
 const choices={threads:Array.from({length:maxThreads},(_,i)=>i+1),hash:[32,64,128,256,512,1024],depth:[8,12,15,20,25,30,35,40,50],seconds:[2,5,10,20,40,60,120]};
 try{const s=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of Object.keys(settings))if(typeof settings[k]==='boolean'?typeof s[k]==='boolean':k==='voiceName'?typeof s[k]==='string'&&/^google\b/i.test(s[k])&&!/\b(?:male|pria|english)\b/i.test(s[k])&&s[k].length<=256:k==='voiceFormat'?['detail','coordinates'].includes(s[k]):k==='hintMode'?['realtime','adaptive','final'].includes(s[k]):k==='autoMoveMaxDelay'?delayChoices.includes(Number(s[k])):k==='dynamicThreshold'?thresholdChoices.includes(Number(s[k])):choices[k]?.includes(s[k]))settings[k]=(k==='autoMoveMaxDelay'||k==='dynamicThreshold')?Number(s[k]):s[k];Object.assign(settings,cvShortcutSettings(s));}catch{}
+$('extensionVersion').textContent='V'+chrome.runtime.getManifest().version+' · Stockfish 19 Full';
+settings.autoMove=false;
 const send=(action,data={})=>chrome.runtime.sendMessage({target:'cv-bg',action,...data});
 for(const [k,a] of Object.entries(choices))for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e||k in CV_SHORTCUT_DEFAULTS)continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));send('settings',{settings}).catch(()=>{});};}
@@ -88,8 +90,10 @@ function setupAutoMoveControls(){
 setupAutoMoveControls();
 let editingFen=false,busy=false,patternKey='',localError='';
 $('fen').oninput=()=>editingFen=true;
+let refreshBusy=false;
 async function refresh(){
- if(busy)return;
+ if(busy||refreshBusy)return;
+ refreshBusy=true;
  try{const s=await send('state');if(!s?.ok)return;
  $('disconnect').disabled=s.tabId==null;$('attach').disabled=s.tabId!=null;$('confirm').disabled=!s.ready;
  if(s.tabId!=null)localError='';
@@ -98,19 +102,19 @@ async function refresh(){
  for(const k of ['status','engine','suggestion','lastGrade','opponentGrade'])$(k).textContent=s[k]||'';
  if(!editingFen)$('fen').value=s.fen||'';
  const key=JSON.stringify(s.patterns||[]);if(key!==patternKey){patternKey=key;$('patterns').textContent='';(s.patterns||[]).forEach((x,i)=>{const b=document.createElement('button');b.textContent=x;b.onclick=()=>send('pattern',{index:i});$('patterns').append(b);});}
- }catch{}
+ }catch(e){if(!localError)$('status').textContent='Status host belum tersedia: '+(e.message||String(e));}finally{refreshBusy=false;}
 }
-$('attach').onclick=async()=>{busy=true;localError='';$('attach').disabled=true;$('status').textContent='Menghubungkan papan…';try{const r=await send('attach',{settings});if(!r?.ok)throw Error(r?.error||'Koneksi gagal');editingFen=false;}catch(e){localError=e.message;$('status').textContent=localError;}finally{busy=false;$('attach').disabled=false;refresh();}};
-$('disconnect').onclick=async()=>{try{const tab=await localStudioTab();if(tab)await localStudioMessage(tab,'set',{enabled:false,side:'player',maxDelay:settings.autoMoveMaxDelay});}catch{}localError='';await send('stop');$('status').textContent='Papan dilepas.';$('engine').textContent='Belum terhubung';for(const k of ['fen','suggestion','lastGrade','opponentGrade','patterns']){if(k==='fen')$(k).value='';else $(k).textContent='';}editingFen=false;refresh();refreshLocalAuto();};
+$('attach').onclick=async()=>{busy=true;settings.autoMove=false;localError='';$('attach').disabled=true;$('status').textContent='Menghubungkan papan…';try{const r=await send('attach',{settings});if(!r?.ok)throw Error(r?.error||'Koneksi gagal');editingFen=false;}catch(e){localError=e.message;$('status').textContent=localError;}finally{busy=false;$('attach').disabled=false;refresh();}};
+$('disconnect').onclick=async()=>{try{const tab=await localStudioTab();if(tab)await localStudioMessage(tab,'set',{enabled:false,side:'player',maxDelay:settings.autoMoveMaxDelay});}catch{}localError='';settings.autoMove=false;localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));await send('stop');$('status').textContent='Papan dilepas.';$('engine').textContent='Belum terhubung';for(const k of ['fen','suggestion','lastGrade','opponentGrade','patterns']){if(k==='fen')$(k).value='';else $(k).textContent='';}editingFen=false;refresh();refreshLocalAuto();};
 $('confirm').onclick=async()=>{await send('confirm',{fen:$('fen').value});editingFen=false;refresh();};
 $('studio').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('studio.html')});
 const localStudioUrl=chrome.runtime.getURL('studio.html');
-let localAutoBusy=false,localAutoGeneration=0;
+let localAutoBusy=false,localAutoPollBusy=false,localAutoGeneration=0;
 async function activeCurrentTab(){const tabs=await chrome.tabs.query({active:true,currentWindow:true});return tabs[0]||null;}
 async function localStudioTab(){const tabs=await chrome.tabs.query({active:true,currentWindow:true,url:localStudioUrl});return tabs.find(t=>t.id!=null&&t.url===localStudioUrl)||null;}
 async function localStudioMessage(tab,action,data={}){return chrome.runtime.sendMessage({target:'cv-local-studio',tabId:tab.id,action,...data});}
 async function refreshLocalAuto(){
- if(localAutoBusy)return;const id=++localAutoGeneration;
+ if(localAutoBusy||localAutoPollBusy)return;localAutoPollBusy=true;const id=++localAutoGeneration;
  const {delayEl,dynEl,thrEl}=setupAutoMoveControls();
  try{
   const tab=await activeCurrentTab();
@@ -118,12 +122,12 @@ async function refreshLocalAuto(){
   if(tab?.id!=null&&tab.url===localStudioUrl)r=await localStudioMessage(tab,'state');
   else if(tab?.id!=null&&cvCandidateUrl(tab.url||''))r=await send('local-auto',{tabId:tab.id,subAction:'state',desiredEnabled:!!settings.autoMove,maxDelay:settings.autoMoveMaxDelay,dynamicTimer:!!settings.dynamicTimer,dynamicThreshold:settings.dynamicThreshold});
   if(id!==localAutoGeneration||localAutoBusy)return;
-  const available=r?.ok===true;
+  const available=r?.ok===true&&(tab?.url===localStudioUrl||cvReviewMode(tab?.url)==='computer');
   $('localAutoMove').disabled=!available;
   if(delayEl)delayEl.disabled=!available;
   if(dynEl)dynEl.disabled=!available;
   if(thrEl)thrEl.disabled=!available||!settings.dynamicTimer;
-  $('localAutoMove').checked=available&&!!r.enabled;
+  settings.autoMove=available&&!!r.enabled;$('localAutoMove').checked=settings.autoMove;
   if(delayEl)delayEl.value=String(settings.autoMoveMaxDelay);
   if(dynEl)dynEl.checked=!!settings.dynamicTimer;
   if(thrEl)thrEl.value=String(settings.dynamicThreshold);
@@ -134,10 +138,10 @@ async function refreshLocalAuto(){
    if(delayEl)delayEl.disabled=true;
    if(dynEl)dynEl.disabled=true;
    if(thrEl)thrEl.disabled=true;
-   $('localAutoMove').checked=!!settings.autoMove;
+   settings.autoMove=false;$('localAutoMove').checked=false;
    $('localAutoStatus').textContent='Buka Chess.com, World Chess, Lichess, atau Studio.';
   }
- }
+ }finally{localAutoPollBusy=false;}
 }
 async function changeLocalAuto(){
  localAutoBusy=true;localAutoGeneration++;
@@ -145,7 +149,7 @@ async function changeLocalAuto(){
  const maxDelay=delayEl?Number(delayEl.value):settings.autoMoveMaxDelay;
  const dynamicTimer=dynEl?dynEl.checked:!!settings.dynamicTimer;
  const dynamicThreshold=thrEl?Number(thrEl.value):settings.dynamicThreshold;
- const enabled=$('localAutoMove').checked;
+ const enabled=$('localAutoMove').checked,previousEnabled=settings.autoMove;
  settings.autoMove=enabled;
  settings.autoMoveMaxDelay=maxDelay;
  settings.dynamicTimer=dynamicTimer;
@@ -159,9 +163,10 @@ async function changeLocalAuto(){
   else if(tab?.id!=null&&cvCandidateUrl(tab.url||''))r=await send('local-auto',{tabId:tab.id,subAction:'set',enabled,maxDelay,dynamicTimer,dynamicThreshold,settings});
   else throw Error('Buka Chess.com, World Chess, Lichess, atau Studio terlebih dahulu.');
   if(!r?.ok)throw Error(r?.error||'Auto Move belum siap.');
-  $('localAutoMove').checked=!!r.enabled;
+  settings.autoMove=!!r.enabled;$('localAutoMove').checked=settings.autoMove;
   $('localAutoStatus').textContent=r.status||'';
  }catch(e){
+  settings.autoMove=previousEnabled;$('localAutoMove').checked=previousEnabled;localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));
   $('localAutoStatus').textContent=e.message;
  }finally{
   localAutoBusy=false;
