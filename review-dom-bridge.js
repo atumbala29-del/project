@@ -619,10 +619,10 @@
   const layer=document.createElement('div');
   layer.setAttribute('data-cv-review-overlay','');Object.assign(layer.style,{position:'absolute',inset:'0',zIndex:'5',pointerEvents:'none'});
   const xy=s=>{if(!/^[a-h][1-8]$/.test(s))return null;const x=s.charCodeAt(0)-97,y=8-Number(s[1]);return snap.orientation===1?[x,y]:[7-x,7-y];};
-  const colors={target:'#e55046',source:'#41a5e7',best:'#2fc9a5','capture-source':'#2fc96b','capture-target':'#ff9a32'};
-  for(const item of Array.isArray(message.marks)?message.marks.slice(0,24):[]){
+  const colors={target:'#e55046',source:'#41a5e7',best:'#2fc9a5','capture-source':'#2fc96b','capture-target':'#ff9a32','own-source':'#54d87a','own-target':'#f5d04c'};
+  for(const item of Array.isArray(message.marks)?message.marks.slice(0,48):[]){
    const p=xy(item.square);if(!p||!colors[item.kind])continue;
-   const el=document.createElement('div');el.dataset.cvMark=item.kind;el.dataset.cvSquare=item.square;const capture=item.kind.startsWith('capture-');Object.assign(el.style,{position:'absolute',left:p[0]*12.5+'%',top:p[1]*12.5+'%',width:'12.5%',height:'12.5%',boxSizing:'border-box',border:(capture?'5px dashed ':'3px solid ')+colors[item.kind],background:colors[item.kind]+'30'});layer.append(el);
+   const el=document.createElement('div');el.dataset.cvMark=item.kind;el.dataset.cvSquare=item.square;const capture=item.kind.startsWith('capture-'),own=item.kind.startsWith('own-');const offset=own?0.9:0;Object.assign(el.style,{position:'absolute',left:(p[0]*12.5+offset)+'%',top:(p[1]*12.5+offset)+'%',width:(12.5-2*offset)+'%',height:(12.5-2*offset)+'%',boxSizing:'border-box',border:(capture?'5px dashed ':'3px solid ')+colors[item.kind],background:own?'transparent':colors[item.kind]+'30',zIndex:own?'1':'0'});layer.append(el);
   }
   const a=message.arrow,from=a&&xy(a.from),to=a&&xy(a.to);
   if(from&&to){
