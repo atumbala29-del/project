@@ -172,7 +172,7 @@ function run(){
     const remember=records=>{if(worker===w&&!w.closed)cacheRoot(fen,records);};
     // Critical mode uses a single principal variation and publishes the first
     // legal Stockfish result; normal analysis retains the original MultiPV path.
-    const r=limited?await w.recommendLimited(fen,settings.depth,settings.seconds*1000,targetElo):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
+    const r=limited?await w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?150:settings.seconds*1000,targetElo,{instant,current}):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,{fast:true,current}),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
     if(!current())return;
     publish(r,true);
     if(!hint)$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';
@@ -198,7 +198,7 @@ function applySettings(next){
  if(['maximum','elo'].includes(next.strengthMode)&&settings.strengthMode!==next.strengthMode){resetHintLock();settings.strengthMode=next.strengthMode;}
  if(cvValidElo(next.elo)&&settings.elo!==next.elo){resetHintLock();settings.elo=next.elo;}
  if(['realtime','adaptive','final'].includes(next.hintMode)&&settings.hintMode!==next.hintMode){resetHintLock();settings.hintMode=next.hintMode;}
- if(['depth','seconds','threads','hash'].some(k=>typeof next[k]==='number'&&next[k]!==settings[k]))resetHintLock();
+ if(['depth','seconds','threads','hash'].some(k=>typeof next[k]==='number'&&next[k]!==settings[k])||(typeof next.instant==='boolean'&&next.instant!==settings.instant))resetHintLock();
  for(const k of ['autoMove','instant','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
  Object.assign(settings,cvShortcutSettings({...settings,...next}));if(['detail','coordinates'].includes(next.voiceFormat))settings.voiceFormat=next.voiceFormat;
  if(typeof next.voiceName==='string'&&next.voiceName.length<=256&&(next.voiceName==='auto-id'||(/^google\b/i.test(next.voiceName)&&!/\b(?:male|pria|english)\b/i.test(next.voiceName))))settings.voiceName=next.voiceName;
