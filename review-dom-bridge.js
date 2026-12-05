@@ -3,7 +3,7 @@
  document.getElementById('cv-mobile-hud')?.remove();
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
- let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
+ let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',stableSince=0,moveTiming=null,lastMoveDeadline=null,committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,pendingAutoDeadline=null,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
  const safeSend=msg=>{
   if(!chrome.runtime?.id)return Promise.reject(new Error('invalidated'));
   try{return chrome.runtime.sendMessage(msg);}catch(e){return Promise.reject(e);}
@@ -205,7 +205,7 @@
  }
  function clearPendingAutoMove(){
   if(autoMoveTimer!==null)clearTimeout(autoMoveTimer);
-  autoMoveTimer=null;pendingAutoArrow=null;pendingAutoKey='';pendingAutoInstant=false;
+  autoMoveTimer=null;pendingAutoArrow=null;pendingAutoKey='';pendingAutoInstant=false;pendingAutoDeadline=null;
  }
  function moveJobCurrent(job){
   return autoMoveJob===job&&connection&&autoMove.enabled&&job.generation===eventGeneration&&job.token===sessionToken&&location.href===boundUrl;
@@ -318,12 +318,26 @@
   const minMs=Math.min(350,Math.floor(maxMs*0.15));
   return Math.floor(minMs+Math.random()*(maxMs-minMs));
  }
+ // One sampled target per observed board position, shared by search and input.
+ function updateMoveTiming(key,tier,now=Date.now()){
+  if(!autoMove.enabled){moveTiming=null;return null;}
+  const maxMs=tier==='critical'?0:Math.max(0,Number(autoMove.maxDelay)||0)*1000;
+  const cap=tier==='medium'?Math.min(maxMs,2000):maxMs;
+  if(!moveTiming||moveTiming.key!==key){
+   const start=stable===key&&stableSince>0?stableSince:now;
+   moveTiming={key,start,deadline:start+(cap>0?getEffectiveAutoMoveDelayMs(tier):0)};
+  }else{
+   // Never add another random delay when time becomes critical or settings change.
+   moveTiming.deadline=Math.min(moveTiming.deadline,moveTiming.start+cap);
+  }
+  return moveTiming.deadline;
+ }
  function scheduleAutoMove(snap,arrow,key){
   if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||!arrow?.from||!arrow?.to||lastAutoMoveKey===key)return;
-  const tier=autoMoveClockTier(),instant=tier==='critical';
-  if(autoMoveTimer!==null&&pendingAutoKey===key&&(!instant||pendingAutoInstant)){pendingAutoArrow=arrow;return;}
+  const tier=autoMoveClockTier(),instant=tier==='critical',deadline=updateMoveTiming(key,tier);
+  if(autoMoveTimer!==null&&pendingAutoKey===key&&pendingAutoDeadline===deadline&&(!instant||pendingAutoInstant)){pendingAutoArrow=arrow;return;}
   clearPendingAutoMove();
-  pendingAutoArrow=arrow;pendingAutoKey=key;pendingAutoInstant=instant;
+  pendingAutoArrow=arrow;pendingAutoKey=key;pendingAutoInstant=instant;pendingAutoDeadline=deadline;
   const generation=eventGeneration,token=sessionToken;
   autoMoveTimer=setTimeout(()=>{
    const moveArrow=pendingAutoArrow;
@@ -343,7 +357,7 @@
    const job={key,from:moveArrow.from,to:moveArrow.to,piece,generation,token,timer:null,release:null};
    autoMoveJob=job;trustedMoving=true;
    try{executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor);}catch{autoMoveIssue='Input Auto Move gagal dijalankan.';finishAutoMove(job,true);}
-  },getEffectiveAutoMoveDelayMs(tier));
+  },instant?0:Math.max(0,deadline-Date.now()-60));
  }
  function normalizeSanFigurines(s){
   return String(s||'').replace(/[♔♚]/g,'K').replace(/[♕♛]/g,'Q').replace(/[♖♜]/g,'R').replace(/[♗♝]/g,'B').replace(/[♘♞]/g,'N').replace(/[♙♟]/g,'');
@@ -588,7 +602,7 @@
   lastAutoMoveKey='';autoMoveIssue='';
   clear();stopFallbackSpeech();
   if(timer!==null)clearInterval(timer);
-  timer=null;connection=false;stable=last=lastHistoryKey=lastClockTier='';count=0;committed=null;held=null;invalidSince=0;retry=false;sessionUrl='';voiceBusy=false;repeatArmed=false;keyArmed=mouseArmed=null;
+  timer=null;connection=false;stable=last=lastHistoryKey=lastClockTier='';stableSince=0;moveTiming=null;lastMoveDeadline=null;count=0;committed=null;held=null;invalidSince=0;retry=false;sessionUrl='';voiceBusy=false;repeatArmed=false;keyArmed=mouseArmed=null;
   if(retain!==true){boundUrl='';cachedMoveHistory=[];}
   
   if(chrome.runtime?.id)loadShortcuts();
@@ -612,19 +626,20 @@
    return;
   }
   invalidSince=0;
-  if(snap.key!==stable){stable=snap.key;count=1;return;}
+  if(snap.key!==stable){stable=snap.key;stableSince=Date.now();count=1;return;}
   if(++count<2)return;
   const currentHistories=histories();
   const histKey=currentHistories.map(h=>h.join(' ')).join('|');
   const clockSeconds=readBottomClockSeconds(),clockTier=autoMoveClockTier(clockSeconds);
-  // Re-arm an already scheduled recommendation at the critical threshold.
-  if(clockTier==='critical'&&autoMoveTimer!==null&&!pendingAutoInstant&&pendingAutoKey===snap.key&&pendingAutoArrow)scheduleAutoMove(snap,pendingAutoArrow,pendingAutoKey);
+  const moveDeadline=updateMoveTiming(snap.key,clockTier);
+  // Shorten an existing timer, including an in-place transition to Instant.
+  if(autoMoveTimer!==null&&pendingAutoKey===snap.key&&pendingAutoArrow&&(pendingAutoDeadline!==moveDeadline||(clockTier==='critical'&&!pendingAutoInstant)))scheduleAutoMove(snap,pendingAutoArrow,pendingAutoKey);
   // Notify the host even if the board hasn't changed when a clock tier changes.
-  if(last===snap.key&&lastHistoryKey===histKey&&lastClockTier===clockTier&&!retry)return;
+  if(last===snap.key&&lastHistoryKey===histKey&&lastClockTier===clockTier&&lastMoveDeadline===moveDeadline&&!retry)return;
   retry=false;
   if(last!==snap.key){clear();clearPendingAutoMove();if(lastAutoMoveKey!==snap.key){lastAutoMoveKey='';autoMoveIssue='';}}
-  last=snap.key;lastHistoryKey=histKey;lastClockTier=clockTier;committed=snap;
-  emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds});
+  last=snap.key;lastHistoryKey=histKey;lastClockTier=clockTier;lastMoveDeadline=moveDeadline;committed=snap;
+  emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds,moveDeadline});
  }
  function mark(message){
   clearPaintWatchdog();
@@ -677,8 +692,8 @@
     const nextThr=Number.isFinite(Number(msg.dynamicThreshold))?Math.max(5,Number(msg.dynamicThreshold)):autoMove.dynamicThreshold;
     const wasEnabled=autoMove.enabled;
     autoMove={enabled:!!msg.enabled,maxDelay:nextMax,dynamicTimer:nextDyn,dynamicThreshold:nextThr};
-    if(!autoMove.enabled)cancelAutoMove();
-    else if(!wasEnabled){clearPendingAutoMove();if(autoMoveIssue){lastAutoMoveKey='';autoMoveIssue='';}}
+    if(!autoMove.enabled){cancelAutoMove();moveTiming=null;}
+    else if(!wasEnabled){moveTiming=null;stableSince=Date.now();clearPendingAutoMove();if(autoMoveIssue){lastAutoMoveKey='';autoMoveIssue='';}}
     
     if(autoMove.enabled&&connection&&last&&!trustedMoving&&!autoMoveJob){retry=true;tick();}
    }

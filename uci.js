@@ -64,20 +64,25 @@ class CvWebEngine{
   const records=new Map();
   await this.prepareSearch(multi,options.elo??null,options.fast===true);
   if(options.current&&!options.current())return records;
+  // Recompute after UCI setup: the deadline includes time already spent.
+  const bounded=Number.isFinite(options.deadline);
+  if(bounded)ms=Math.min(ms,Math.max(1,Math.floor(options.deadline-Date.now())));
   this.searching=true;this.interrupted=false;
+  let stopTimer=null;
   try{
+   if(bounded)stopTimer=setTimeout(()=>this.stopSearch(),ms);
    const final=await this.exchange(['position fen '+fen,'go depth '+depth+' movetime '+ms+(uci?' searchmoves '+uci:'')],l=>l.startsWith('bestmove '),l=>{
     cvWebInfo(l,records);if(onRecords)onRecords(records);
     if(onProgress){const r=cvWebComparable(records,null,null);if(r&&r.depth>=minProgressDepth&&(r.secondMove||multi===1))onProgress(r);}
    },ms+15000);
    records.bestmove=String(final).split(/\s+/)[1]||'';
    return records;
-  }finally{this.searching=false;}
+  }finally{if(stopTimer!==null)clearTimeout(stopTimer);this.searching=false;}
  }
  async recommendLimited(fen,depth,ms,elo,options={}){
-  const fast=options.instant===true;
+  const fast=options.instant===true||options.fast===true;
   try{
-   const records=await this.search(fen,depth,ms,1,undefined,undefined,undefined,8,{elo,fast,current:options.current});
+   const records=await this.search(fen,depth,ms,1,undefined,undefined,undefined,8,{elo,fast,current:options.current,deadline:options.deadline});
    return cvWebSelectedMove(records);
   }finally{
    // Keep native strength configured between critical searches. A subsequent

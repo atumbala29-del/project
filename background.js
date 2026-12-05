@@ -417,6 +417,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
    if(!await validTab(id)){if(voiceTab===id)stopVoice();activeSession=null;await host('ended',{tabId:id});return {ok:false};}
    if((voiceTab===null||voiceTab===id)&&['position','changing','unavailable','practice-ended'].includes(msg.event?.type))stopVoice();
    if(msg.event?.type==='practice-ended'){lastClockSeconds=null;activeSession=null;await host('ended',{tabId:id});return {ok:false};}
+   let eventSettings=null;
    if(msg.event?.type==='position'){
     if(activeSession)activeSession.lastPositionEvent=msg.event;
     const clk=typeof msg.event.clockSeconds==='number'&&Number.isFinite(msg.event.clockSeconds)?msg.event.clockSeconds:null;
@@ -425,10 +426,10 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     if(dyn.tier!==appliedStockfishTier){
      appliedStockfishTier=dyn.tier;
      if(activeSession)activeSession.settings=dyn.settings;
-     await host('settings',{settings:dyn.settings});
+     eventSettings=dyn.settings;
     }
    }
-   const res=await host('event',{tabId:id,event:msg.event,sessionToken:msg.sessionToken});
+   const res=await host('event',{tabId:id,event:msg.event,sessionToken:msg.sessionToken,settings:eventSettings});
    if(res?.timedOut||isDeadReceiverError(res?.error))return {ok:true,recovering:true};
    return res;
   }

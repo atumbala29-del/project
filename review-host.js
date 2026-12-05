@@ -11,7 +11,7 @@ try{const saved=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}
 for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e)continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceRepeatKey','connectKey','disconnectKey','voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();};}
 function status(s){$('status').textContent=s;}
-function cancel(hard=false){serial++;punishCaptures=[];if(hard){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';phase='';}else if((phase==='hint'||phase==='refine'||(settings.instant&&(phase==='grade'||phase==='opponent-grade'))||(phase==='opponent-grade'&&!settings.gradeOpponent))&&worker)worker.stopSearch();hint=null;tacticalMark=null;}
+function cancel(hard=false){serial++;punishCaptures=[];if(hard){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';phase='';}else if((phase==='hint'||phase==='refine'||((settings.instant||settings.autoMove)&&(phase==='grade'||phase==='opponent-grade'))||(phase==='opponent-grade'&&!settings.gradeOpponent))&&worker)worker.stopSearch();hint=null;tacticalMark=null;}
 function clear(){try{port?.postMessage({type:'clear'});}catch{}}
 function disconnect(){sessionToken='';resetHintLock();gradeMark=null;gradeCache.clear();rootCache.clear();lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';patternItems=[];tabId=null;if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retryCount=0;attachSerial++;boardReady=false;$('confirm').disabled=true;cancel(true);clear();port=null;status('Papan dilepas.');snapshot=position=previous=lastVerified=null;gradeText='';$('disconnect').disabled=true;$('fen').value='';$('engine').textContent='Belum terhubung';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';}
 function placement(p){return toFen(p).split(' ')[0];}
@@ -24,9 +24,9 @@ function validFen(fen){
  return p;
 }
 $('confirm').onclick=()=>{try{if(!port||!snapshot||!boardReady)throw Error('Hubungkan papan terlebih dahulu.');if(!$('fen').value.trim())throw Error('FEN masih kosong.');position=validFen($('fen').value);lastVerified=position;previous=null;lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';gradeMark=null;gradeText='';run();}catch(e){status(e.message);}};
-function receive(msg){
+function receive(msg,timingChanged=false){
  const old=snapshot,wasReady=boardReady;if(old?.key!==msg.key)resetHintLock();if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;if(old?.key!==msg.key)retryCount=0;snapshot=msg;boardReady=true;$('confirm').disabled=false;
- if(old&&old.key===msg.key&&position&&JSON.stringify(old.histories||[])===JSON.stringify(msg.histories||[])){if(!wasReady)run();return;}
+ if(old&&old.key===msg.key&&position&&JSON.stringify(old.histories||[])===JSON.stringify(msg.histories||[])){if(!wasReady||timingChanged||old.moveDeadline!==msg.moveDeadline)run();return;}
  cancel();clear();gradeText='';gradeMark=null;opponentText='';opponentMark=null;opponentStep=null;previous=null;
  const t=cvDomRecover(lastVerified,msg.placement,msg.mode,msg.histories);
  if(t){
@@ -117,6 +117,7 @@ function run(){
  if(!port||!snapshot||!position||!boardReady)return;
  status('Papan terhubung · '+(snapshot.mode==='computer'?'Lawan Bot':'Analisis')+' · '+(snapshot.orientation===1?'Putih':'Hitam')+' di bawah');
  const id=serial,p=position,prev=previous,instant=settings.instant===true;
+ const deadline=settings.autoMove&&Number.isFinite(snapshot.moveDeadline)?snapshot.moveDeadline:null,timed=deadline!==null;
  const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice||settings.autoMove)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,null);
  const limited=settings.strengthMode==='elo',targetElo=settings.elo,finalMode=limited||settings.hintMode==='final',adaptiveMode=!limited&&settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
  if(!finalMode||lockedHintKey!==lockKey)resetHintLock();
@@ -145,7 +146,7 @@ function run(){
    w=await getEngine();if(id!==serial)return;
    $('engine').textContent=w.name+' · '+w.resources.threads+' thread · '+w.resources.hash+' MB'+(w.resources.threads!==w.resources.requested?' · diminta '+w.resources.requested+' (isolasi WASM tidak aktif)':'');
    // In critical time, current-position advice must not queue behind grading.
-   for(const task of (instant?[]:tasks)){
+   for(const task of (instant||(timed&&searchHint)?[]:tasks)){
     const {step:prev,key,opponent}=task;
     let g=gradeCache.get(key)||cvFastRootGrade(prev,rootCache.get(toFen(prev.before)));
     if(!g){
@@ -172,13 +173,14 @@ function run(){
     const remember=records=>{if(worker===w&&!w.closed)cacheRoot(fen,records);};
     // Critical mode uses a single principal variation and publishes the first
     // legal Stockfish result; normal analysis retains the original MultiPV path.
-    const r=limited?await w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?150:settings.seconds*1000,targetElo,{instant,current}):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,{fast:true,current}),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
+    const searchOptions={fast:instant||timed,current,deadline:timed?deadline-180:null};
+    const r=limited?await w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?150:settings.seconds*1000,targetElo,{instant,fast:timed,current,deadline:searchOptions.deadline}):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,searchOptions),null,null):timed?cvWebComparable(await w.search(fen,settings.depth,settings.seconds*1000,2,undefined,progress,remember,8,searchOptions),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
     if(!current())return;
     publish(r,true);
     if(!hint)$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';
    }
    for(const task of tasks){
-    if(instant||settings.seconds<=1||id!==serial)break;
+    if(instant||(timed&&searchHint)||settings.seconds<=1||id!==serial)break;
     const {step:prev,key,opponent}=task;
     phase='refine';
     const current=gradeCache.get(key);
@@ -226,7 +228,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   if(msg.action==='event'){
    if(tabId!==msg.tabId||!port||msg.sessionToken!==sessionToken){reply({ok:false});return;}
    const event=msg.event;
-   if(event.type==='position'){try{receive(event);}catch(e){boardReady=false;cancel();clear();status('Gagal membaca posisi: '+e.message);}}
+   if(event.type==='position'){try{if(msg.settings)applySettings(msg.settings);receive(event,!!msg.settings);}catch(e){boardReady=false;cancel();clear();status('Gagal membaca posisi: '+e.message);}}
    else if(event.type==='changing'||event.type==='unavailable'){boardReady=false;cancel();clear();$('suggestion').textContent='Menunggu posisi stabil…';}
   }
   if(msg.action==='settings'){applySettings(msg.settings);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();}
