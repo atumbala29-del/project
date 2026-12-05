@@ -1,6 +1,7 @@
 'use strict';
 importScripts('review-dom-core.js');
 const page=n=>chrome.runtime.getURL(n);
+chrome.action.onClicked.addListener(tab=>{if(tab.id!=null)chrome.sidePanel.open({tabId:tab.id}).catch(console.error);});
 let creating=null,recoveringHost=null,activeSession=null;
 function isDeadReceiverError(err){
  const m=String(err||'').toLowerCase();
