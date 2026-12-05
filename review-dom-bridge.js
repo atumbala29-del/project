@@ -346,20 +346,34 @@
   const first=ordered[0]?.[0];
   return (first===0||first===1)&&ordered.every(([n],i)=>n===first+i)?ordered.map(([,v])=>v):null;
  }
+ function chessFigurineRole(el){
+  if(!el)return '';
+  const names={king:'K',queen:'Q',rook:'R',bishop:'B',knight:'N',pawn:'P'};
+  for(const attr of ['data-figurine','data-piece','aria-label','title']){
+   const value=String(el.getAttribute(attr)||'').trim().toLowerCase();
+   if(/^[wb]?[kqrbnp]$/.test(value))return value.slice(-1).toUpperCase();
+   const match=value.split(/[^a-z]+/).find(x=>names[x]);
+   if(match)return names[match];
+  }
+  for(const cls of Array.from(el.classList||[])){
+   const match=String(cls).toLowerCase().split(/[^a-z]+/).find(x=>names[x]);
+   if(match)return names[match];
+  }
+  const glyph=cvDomSanToken(el.textContent||'');
+  return /^[KQRBN]$/.test(glyph)?glyph:'~';
+ }
  function chessHistoryToken(node){
   const main=node.querySelector('.node-highlight-content')||node;
-  const clone=main.cloneNode(true);
-  const fig=main.querySelector('[data-figurine]');
-  const piece=fig?(fig.getAttribute('data-figurine')||'').toUpperCase():'';
-  if(fig&&!/^[KQRBNP]$/.test(piece))return null;
-  clone.querySelectorAll('[data-figurine],.icon-font-chess,.annotation-icon,.timestamp,[class*="timestamp"],[class*="clock"],[class*="number"]').forEach(e=>e.remove());
-  let raw=normalizeSanFigurines(clone.textContent.trim()).replace(/^\d+\.(?:\.\.)?\s*/,'');
-  if(piece&&piece!=='P'){
-   if(raw.includes('='))raw=raw.replace(/=(?![KQRBN])/i,'='+piece);
-   else if(/^[a-h](?:x[a-h])?[18][+#]?$/.test(raw))raw=raw.replace(/^([a-h](?:x[a-h])?[18])([+#]?)$/,'$1='+piece+'$2');
-   else if(!/^[KQRBN]/.test(raw))raw=piece+raw;
+  for(const el of [node,main]){
+   const explicit=el.getAttribute('data-san')||el.getAttribute('data-move-san');
+   if(explicit){const t=cvDomSanToken(explicit);if(cvDomHistoryTokenValid(t))return t;}
   }
-  return cvDomSanToken(raw);
+  const clone=main.cloneNode(true);
+  const figurine=main.querySelector('[data-figurine],[data-piece],.figurine,.icon-font-chess');
+  const role=chessFigurineRole(figurine);
+  clone.querySelectorAll('[data-figurine],[data-piece],.figurine,.icon-font-chess,.annotation-icon,.timestamp,[class*="timestamp"],[class*="clock"],[class*="number"]').forEach(el=>el.remove());
+  const token=cvDomFigurineToken(clone.textContent.trim(),role);
+  return cvDomHistoryTokenValid(token)?token:null;
  }
  function worldPieceFromSvg(node){
   const icon=node.querySelector('[data-component="Chesspiece"] svg path');
@@ -391,7 +405,7 @@
  function histories(){
   const result=[],seen=new Set();
   function add(tokens){
-   if(!tokens?.length||result.length>=8)return;
+   if(!tokens?.length||result.length>=8||!tokens.every(cvDomHistoryTokenValid))return;
    if(tokens.length>=cachedMoveHistory.length)cachedMoveHistory=[...tokens];
    const key=tokens.join(' ');
    if(!seen.has(key)){seen.add(key);result.push(tokens);}
@@ -457,15 +471,17 @@
    return result;
   }
   for(const root of deepQueryAll('wc-simple-move-list,wc-vertical-move-list,wc-horizontal-move-list,wc-move-list,.horizontal-move-list,.move-list-horizontal')){
-   const nodes=deepQueryAll('.main-line-ply[data-node],[data-node]',root);
+   const candidates=deepQueryAll('.main-line-ply[data-node],[data-node]',root);
+   const mainLine=candidates.filter(n=>n.matches('.main-line-ply[data-node]'));
+   const nodes=(mainLine.length?mainLine:candidates).filter(n=>!n.querySelector('[data-node]'));
    const rows=indexedHistory(nodes,n=>Number(/^(?:0-)?(\d+)$/.exec(n.getAttribute('data-node'))?.[1]??NaN),chessHistoryToken);
    if(rows){
     const selected=rows.findIndex(x=>x.node.querySelector('.node-highlight-content.selected')||x.node.classList.contains('selected'));
     if(selected>=0)add(rows.slice(0,selected+1).map(x=>x.token));
     add(rows.map(x=>x.token));
    }else if(nodes.length&&nodes.length<=600){
-    const fallbackRows=nodes.map(n=>({node:n,token:chessHistoryToken(n)})).filter(x=>x.token);
-    if(fallbackRows.length){
+    const fallbackRows=nodes.map(n=>({node:n,token:chessHistoryToken(n)}));
+    if(fallbackRows.length&&fallbackRows.every(x=>x.token)){
      const selected=fallbackRows.findIndex(x=>x.node.querySelector('.node-highlight-content.selected')||x.node.classList.contains('selected'));
      if(selected>=0)add(fallbackRows.slice(0,selected+1).map(x=>x.token));
      add(fallbackRows.map(x=>x.token));
@@ -479,23 +495,7 @@
  function legacyHistories(){
   const result=[],seen=new Set();
   const roots=deepQueryAll('wc-simple-move-list,wc-vertical-move-list,wc-horizontal-move-list,wc-move-list,.move-list,.vertical-move-list,.simple-move-list,.horizontal-move-list,[data-component="GameLayoutMobileNotation"],[data-component="GameLayoutDesktopNotation"]');
-  function token(node){
-   const explicit=node.getAttribute('data-san')||node.getAttribute('data-move-san');
-   if(explicit)return cvDomSanToken(normalizeSanFigurines(explicit));
-   let value=normalizeSanFigurines(node.textContent.trim()).replace(/^\d+\.(?:\.\.)?\s*/,'');
-   const figurine=node.querySelector('[data-figurine], [data-piece], .figurine');
-   if(figurine){
-    const a=figurine.getAttribute('data-figurine')||figurine.getAttribute('data-piece')||figurine.getAttribute('aria-label')||'';
-    const name={knight:'N',bishop:'B',rook:'R',queen:'Q',king:'K',pawn:''};
-    const piece=/^[wb]?[kqrbn]$/i.test(a)?a.slice(-1).toUpperCase():name[a.toLowerCase()]||'';
-    if(piece){
-     if(value.includes('='))value=value.replace(/=(?![KQRBN])/i,'='+piece);
-     else if(/^[a-h](?:x[a-h])?[18][+#]?$/.test(value))value=value.replace(/^([a-h](?:x[a-h])?[18])([+#]?)$/,'$1='+piece+'$2');
-     else if(!/^[KQRBN]/.test(value))value=piece+value;
-    }
-   }
-   return cvDomSanToken(value);
-  }
+  function token(node){return chessHistoryToken(node);}
   for(const root of roots){
    for(const selector of ['[data-san],[data-move-san]','[data-ply]','.node','.move','.move-text']){
     const nodes=deepQueryAll(selector,root).filter(n=>!n.querySelector(selector));

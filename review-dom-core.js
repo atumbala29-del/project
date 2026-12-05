@@ -100,7 +100,12 @@ function cvDomFigurineToken(raw,role){
  }
  return token;
 }
-// A tilde denotes World Chess notation with an unlabelled figurine or a potentially ambiguous promotion.
+function cvDomHistoryTokenValid(raw){
+ if(typeof raw!=='string')return false;
+ const token=cvDomSanToken(raw.replace(/^~/,''));
+ return /^(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)$/.test(token);
+}
+// A tilde denotes a move with an unlabelled figurine or a potentially ambiguous promotion.
 // Never invent its piece: search legal matches with a strict branching budget.
 function cvDomReplay(tokens,target){
  if(!Array.isArray(tokens)||!tokens.length||tokens.length>600)return null;
