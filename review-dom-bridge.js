@@ -1,5 +1,7 @@
 'use strict';
 (()=>{
+ const isAndroid=/Android/i.test(navigator.userAgent||'');
+ if(!isAndroid)document.getElementById('cv-mobile-hud')?.remove();
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
  let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
@@ -175,6 +177,7 @@
   }
  }
  function ensureMobileHud(){
+  if(!isAndroid)return;
   if(document.getElementById('cv-mobile-hud'))return;
   const hud=document.createElement('div');
   hud.id='cv-mobile-hud';
