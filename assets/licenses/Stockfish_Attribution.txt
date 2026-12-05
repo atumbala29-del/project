@@ -1,0 +1,6 @@
+Stockfish 19 (2026) by the Stockfish authors.
+License: GNU General Public License version 3.
+The native ARM64 binary is taken unchanged from the user-provided archive:
+stockfish-android-arm64-universal.tar.gz
+Corresponding C++ source is included in the Full Source ZIP under stockfish_source/.
+The Kestrel engine is a separate original engine retained from Chess Vision V2.2.
