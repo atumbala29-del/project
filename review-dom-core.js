@@ -9,7 +9,7 @@ function cvReviewMode(url){
 function cvReviewUrl(url){
  try{
   const u=new URL(url);
-  return u.protocol==='https:'&&/^(?:www\.)?chess\.com$/i.test(u.hostname)&&/^\/(?:game\/(?:live\/|daily\/|computer\/)?\d+|play\/(?:online|computer)|analysis\/game\/)/i.test(u.pathname);
+  return u.protocol==='https:'&&/^(?:(?:www|m)\.)?chess\.com$/i.test(u.hostname)&&/^\/(?:game\/(?:live\/|daily\/|computer\/)?\d+|play\/(?:online|computer)|analysis\/game\/)/i.test(u.pathname);
  }catch{return false;}
 }
 function cvWorldGameRoute(url){
@@ -30,14 +30,14 @@ function cvCandidateUrl(url){
   if(u.protocol!=='https:')return false;
   if(/^(?:www\.)?lichess\.org$/i.test(u.hostname))return /^\/[a-zA-Z0-9]{8,12}(?:\/(?:white|black))?\/?$/.test(u.pathname)||/^\/(?:analysis|training|practice)\b/i.test(u.pathname);
   if(/^(?:www\.)?worldchess\.com$/i.test(u.hostname))return /^\/game\//i.test(u.pathname);
-  if(/^(?:www\.)?chess\.com$/i.test(u.hostname))return /^\/(?:game\/(?:live\/|daily\/|computer\/)?\d+|play\/(?:online|computer)|analysis\/game\/)/i.test(u.pathname);
+  if(/^(?:(?:www|m)\.)?chess\.com$/i.test(u.hostname))return /^\/(?:game\/(?:live\/|daily\/|computer\/)?\d+|play\/(?:online|computer)|analysis\/game\/)/i.test(u.pathname);
   return false;
  }catch{return false;}
 }
 function cvShortcutSite(url){
  try{
   const u=new URL(url);
-  return u.protocol==='https:'&&/^(?:www\.)?(?:chess\.com|worldchess\.com|lichess\.org)$/i.test(u.hostname);
+  return u.protocol==='https:'&&/^(?:(?:www|m)\.)?(?:chess\.com|worldchess\.com|lichess\.org)$/i.test(u.hostname);
  }catch{return false;}
 }
 function cvDomPlacement(classes){
