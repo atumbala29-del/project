@@ -3,7 +3,7 @@
  document.getElementById('cv-mobile-hud')?.remove();
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
- let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',autoMoveJob=null,trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
+ let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
  const safeSend=msg=>{
   if(!chrome.runtime?.id)return Promise.reject(new Error('invalidated'));
   try{return chrome.runtime.sendMessage(msg);}catch(e){return Promise.reject(e);}
@@ -232,7 +232,8 @@
  function finishAfterPosition(job,deadline=Date.now()+1000){
   if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
   const cur=boardSnapshot();
-  if((cur&&cur.key!==job.key)||Date.now()>=deadline){finishAutoMove(job);return;}
+  if(cur&&cur.key!==job.key){autoMoveIssue='';finishAutoMove(job);return;}
+  if(Date.now()>=deadline){autoMoveIssue='Input tidak mengubah papan. Nonaktifkan lalu aktifkan Auto Move untuk mencoba ulang.';finishAutoMove(job);return;}
   moveLater(job,60,()=>finishAfterPosition(job,deadline));
  }
  function resolvePromotionOnce(job,moveColor,toX,toY,deadline=Date.now()+1000){
@@ -271,7 +272,7 @@
    }
   }
   // Select exactly one input family for this attempt. Never chain pointer, mouse, and click fallbacks.
-  const mouse=cvWorldGameRoute(location.href)||cvLichessRoute(location.href);
+  const mouse=cvLichessRoute(location.href);
   const send=mouse?sendMouse:sendPtr;
   const prefix=mouse?'mouse':'pointer';
   const source=deepElementFromPoint(fromX,fromY)||cur.board;
@@ -324,10 +325,10 @@
    const fromCoord=xy(moveArrow.from),toCoord=xy(moveArrow.to);
    if(!fromCoord||!toCoord)return;
    const isPromotion=(piece==='P'&&moveArrow.to[1]==='8')||(piece==='p'&&moveArrow.to[1]==='1');
-   lastAutoMoveKey=key;
+   lastAutoMoveKey=key;autoMoveIssue='';
    const job={key,from:moveArrow.from,to:moveArrow.to,piece,generation,token,timer:null,release:null};
    autoMoveJob=job;trustedMoving=true;
-   try{executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor);}catch{finishAutoMove(job,true);}
+   try{executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor);}catch{autoMoveIssue='Input Auto Move gagal dijalankan.';finishAutoMove(job,true);}
   },getEffectiveAutoMoveDelayMs());
  }
  function normalizeSanFigurines(s){
@@ -572,7 +573,7 @@
   eventGeneration++;sessionToken='';trustedMoving=false;
   clearPaintWatchdog();
   stopKeepAlivePort();
-  lastAutoMoveKey='';
+  lastAutoMoveKey='';autoMoveIssue='';
   clear();stopFallbackSpeech();
   if(timer!==null)clearInterval(timer);
   timer=null;connection=false;stable=last=lastHistoryKey='';count=0;committed=null;held=null;invalidSince=0;retry=false;sessionUrl='';voiceBusy=false;repeatArmed=false;keyArmed=mouseArmed=null;
@@ -605,7 +606,7 @@
   const histKey=currentHistories.map(h=>h.join(' ')).join('|');
   if(last===snap.key&&lastHistoryKey===histKey&&!retry)return;
   retry=false;
-  if(last!==snap.key){clear();clearPendingAutoMove();if(lastAutoMoveKey!==snap.key)lastAutoMoveKey='';}
+  if(last!==snap.key){clear();clearPendingAutoMove();if(lastAutoMoveKey!==snap.key){lastAutoMoveKey='';autoMoveIssue='';}}
   last=snap.key;lastHistoryKey=histKey;committed=snap;
   emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds:readBottomClockSeconds()});
  }
@@ -636,7 +637,8 @@
   }
   snap.board.append(layer);overlay=layer;
   if(message.voice&&cvShortcutValid(message.voiceRepeatKey)&&message.voiceRepeatKey!=='off'){repeatKey=message.voiceRepeatKey;repeatPosition=message.key;}
-  if(autoMove.enabled&&a?.from&&a?.to)scheduleAutoMove(snap,a,message.key);
+  const recommendation=message.autoMoveRecommendation;
+  if(autoMove.enabled&&recommendation?.from&&recommendation?.to)scheduleAutoMove(snap,recommendation,message.key);
   return true;
  }
  chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
@@ -655,12 +657,12 @@
     const wasEnabled=autoMove.enabled;
     autoMove={enabled:!!msg.enabled,maxDelay:nextMax,dynamicTimer:nextDyn,dynamicThreshold:nextThr};
     if(!autoMove.enabled)cancelAutoMove();
-    else if(!wasEnabled)clearPendingAutoMove();
+    else if(!wasEnabled){clearPendingAutoMove();if(autoMoveIssue){lastAutoMoveKey='';autoMoveIssue='';}}
     
     if(autoMove.enabled&&connection&&last&&!trustedMoving&&!autoMoveJob){retry=true;tick();}
    }
    const stText=!autoMove.enabled?'Auto Move nonaktif.':autoMove.maxDelay>0?'Auto Move sisi bawah aktif (acak maks '+autoMove.maxDelay+' dtk).':'Auto Move sisi bawah aktif (langsung).';
-   reply({ok:true,...autoMove,status:stText});
+   reply({ok:true,...autoMove,status:stText,issue:autoMove.enabled?autoMoveIssue:''});
    return;
   }
   if(msg.action==='probe'){

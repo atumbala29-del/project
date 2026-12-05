@@ -191,21 +191,22 @@ function syncAutoMoveConfig(s){
 function resolveDynamicHostSettings(clockSeconds,fallbackSettings){
  const base=userBaseSettings||fallbackSettings||{};
  const hintForced=autoMoveState.enabled?true:base.hint;
+ const automatic=!!autoMoveState.enabled;
  const isAndroid=/Android/i.test(navigator.userAgent||'');
  const mobileCap=isAndroid?{hintMode:'realtime',depth:Math.min(Number(base.depth)||12,12),seconds:Math.min(Number(base.seconds)||2,2)}:{};
  if(!autoMoveState.dynamicTimer||typeof clockSeconds!=='number'||!Number.isFinite(clockSeconds)){
-  return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced}};
+  return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced,autoMove:automatic}};
  }
  const thr=Math.max(5,Number(autoMoveState.dynamicThreshold)||30);
  if(clockSeconds<=thr){
-  return {tier:'critical',settings:{...base,hint:hintForced,hintMode:'realtime',depth:8,seconds:1}};
+  return {tier:'critical',settings:{...base,hint:hintForced,autoMove:automatic,hintMode:'realtime',depth:8,seconds:1}};
  }
  if(clockSeconds<=thr*2){
   const midDepth=Math.min(Number(base.depth)||12,10);
   const midSeconds=Math.min(Number(base.seconds)||2,2);
-  return {tier:'medium',settings:{...base,hint:hintForced,hintMode:'realtime',depth:midDepth,seconds:midSeconds}};
+  return {tier:'medium',settings:{...base,hint:hintForced,autoMove:automatic,hintMode:'realtime',depth:midDepth,seconds:midSeconds}};
  }
- return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced}};
+ return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced,autoMove:automatic}};
 }
 function sessionAction(fn){const result=sessionJobs.catch(()=>{}).then(fn);sessionJobs=result.catch(()=>{});return result;}
 async function connect(tab,settings,resume=false,shortcut=false){
@@ -313,18 +314,19 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
       const dyn=resolveDynamicHostSettings(lastClockSeconds,st?.settings);
       appliedStockfishTier=dyn.tier;
       if(activeSession)activeSession.settings=dyn.settings;
+      const accepted=await board(tab.id,'local-auto',{subAction:'set',...autoMoveState});
+      if(!accepted?.ok)throw Error(accepted?.error||'Auto Move gagal diterapkan pada papan.');
       await host('settings',{settings:dyn.settings});
-      await board(tab.id,'local-auto',{subAction:'set',...autoMoveState});
      }
      return {ok:true,...autoMoveState,status:autoMoveStatusText(autoMoveState)};
     }
-    if(typeof msg.desiredEnabled==='boolean')autoMoveState.enabled=msg.desiredEnabled;
+    // A state poll must not overwrite the actual session's enabled state.
     if(Number.isFinite(Number(msg.maxDelay)))autoMoveState.maxDelay=Math.max(0,Number(msg.maxDelay));
     if(typeof msg.dynamicTimer==='boolean')autoMoveState.dynamicTimer=msg.dynamicTimer;
     if(Number.isFinite(Number(msg.dynamicThreshold)))autoMoveState.dynamicThreshold=Math.max(5,Number(msg.dynamicThreshold));
     if((activeSession?.tabId??st?.tabId)===tab.id){
      const r=await board(tab.id,'local-auto',{subAction:'state'});
-     if(r?.ok)return {...r,...autoMoveState,status:autoMoveStatusText(autoMoveState)};
+     if(r?.ok)return {...autoMoveState,...r,status:r.issue||autoMoveStatusText({...autoMoveState,...r})};
     }
     return {ok:true,...autoMoveState,status:autoMoveState.enabled?'Auto Move siap · Klik Connect untuk mulai.':'Siap diaktifkan di Chess.com, World Chess, atau Lichess.'};
    }

@@ -6,7 +6,7 @@ function hintPositionKey(p,s){return p&&s?toFen(p)+'|'+s.orientation:'';}
 function showHint(){if(!hint)return;$('suggestion').textContent=(hint.brilliant?'Brilian !! · ':'Terbaik · ')+hint.notation+' · '+cvGradeScore(hint.score)+' · Depth '+hint.depth+' · '+hint.line.join(' ');}
 let engineInit=null,engineConfig='',phase='',jobs=Promise.resolve(),rootCache=new Map(),lastPlayerStep=null,lastOpponentStep=null,opponentStep=null,opponentMark=null,punishCaptures=[],opponentText='',tabId=null,gradeMark=null,gradeCache=new Map(),patternItems=[],port=null,snapshot=null,position=null,previous=null,worker=null,serial=0,hint=null,tacticalMark=null,gradeText='',attachSerial=0,boardReady=false,lastVerified=null,retryCount=0,retryTimer=null;
 const maxThreads=Math.max(1,Math.min(32,navigator.hardwareConcurrency||4));
-const settings={hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60};
+const settings={autoMove:false,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60};
 try{const saved=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of ['hint','hintArrow','hintVoice','grade','gradeOpponent','threat','tactics'])if(typeof saved[k]==='boolean')settings[k]=saved[k];Object.assign(settings,cvShortcutSettings(saved));if(['realtime','adaptive','final'].includes(saved.hintMode))settings.hintMode=saved.hintMode;if(['detail','coordinates'].includes(saved.voiceFormat))settings.voiceFormat=saved.voiceFormat;if(typeof saved.voiceName==='string'&&/^google\b/i.test(saved.voiceName)&&!/\b(?:male|pria|english)\b/i.test(saved.voiceName)&&saved.voiceName.length<=256)settings.voiceName=saved.voiceName;for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(saved[k]))settings[k]=saved[k];}catch{}
 for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e)continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceRepeatKey','connectKey','disconnectKey','voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();};}
@@ -53,8 +53,9 @@ function paint(){
  if(settings.gradeOpponent)for(const capture of punishCaptures){marks.push({square:capture.source,kind:'capture-source'});marks.push({square:capture.target,kind:'capture-target'});}
  const recommendation=settings.hint&&hint&&position.t===team?{from:square(hint.move[0]),to:square(hint.move[1]),brilliant:!!hint.brilliant,promotion:hint.move[2]||''}:null;
  const arrow=settings.hintArrow?recommendation:null;
+ const autoMoveRecommendation=settings.autoMove?recommendation:null;
  const voice=settings.hintVoice&&recommendation?cvDomVoiceMove(position,hint.move,hint.notation):null;
- try{port.postMessage({type:'marks',key:snapshot.key,marks,arrow,voice,voiceRepeatKey:settings.voiceRepeatKey,voiceName:settings.voiceName,voiceFormat:settings.voiceFormat,grade:settings.grade&&gradeMark&&position.b[index(gradeMark.square)]===gradeMark.piece?gradeMark:null,opponentGrade:settings.gradeOpponent&&opponentMark&&position.b[index(opponentMark.square)]===opponentMark.piece?opponentMark:null});}catch{}
+ try{port.postMessage({type:'marks',key:snapshot.key,marks,arrow,autoMoveRecommendation,voice,voiceRepeatKey:settings.voiceRepeatKey,voiceName:settings.voiceName,voiceFormat:settings.voiceFormat,grade:settings.grade&&gradeMark&&position.b[index(gradeMark.square)]===gradeMark.piece?gradeMark:null,opponentGrade:settings.gradeOpponent&&opponentMark&&position.b[index(opponentMark.square)]===opponentMark.piece?opponentMark:null});}catch{}
 }
 function renderPatterns(){
  const root=$('patterns');root.textContent='';patternItems=[];if(!position||!snapshot||!settings.tactics)return;
@@ -105,7 +106,7 @@ function run(){
  if(!port||!snapshot||!position||!boardReady)return;
  status('Papan terhubung · '+(snapshot.mode==='computer'?'Lawan Bot':'Analisis')+' · '+(snapshot.orientation===1?'Putih':'Hitam')+' di bawah');
  const id=serial,p=position,prev=previous;
- const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,null);
+ const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice||settings.autoMove)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,null);
  const finalMode=settings.hintMode==='final',adaptiveMode=settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
  if(!finalMode||lockedHintKey!==lockKey)resetHintLock();
  if(finalMode&&wantHint&&lockedHint)hint=lockedHint;
@@ -181,7 +182,7 @@ function applySettings(next){
  if(!next)return;
  if(['realtime','adaptive','final'].includes(next.hintMode)&&settings.hintMode!==next.hintMode){resetHintLock();settings.hintMode=next.hintMode;}
  if(['depth','seconds','threads','hash'].some(k=>typeof next[k]==='number'&&next[k]!==settings[k]))resetHintLock();
- for(const k of ['hint','hintArrow','hintVoice','grade','gradeOpponent','threat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
+ for(const k of ['autoMove','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
  Object.assign(settings,cvShortcutSettings({...settings,...next}));if(['detail','coordinates'].includes(next.voiceFormat))settings.voiceFormat=next.voiceFormat;
  if(typeof next.voiceName==='string'&&next.voiceName.length<=256&&(next.voiceName==='auto-id'||(/^google\b/i.test(next.voiceName)&&!/\b(?:male|pria|english)\b/i.test(next.voiceName))))settings.voiceName=next.voiceName;
  for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(next[k]))settings[k]=next[k];

@@ -123,7 +123,7 @@ async function refreshLocalAuto(){
   if(delayEl)delayEl.disabled=!available;
   if(dynEl)dynEl.disabled=!available;
   if(thrEl)thrEl.disabled=!available||!settings.dynamicTimer;
-  $('localAutoMove').checked=available&&!!settings.autoMove;
+  $('localAutoMove').checked=available&&!!r.enabled;
   if(delayEl)delayEl.value=String(settings.autoMoveMaxDelay);
   if(dynEl)dynEl.checked=!!settings.dynamicTimer;
   if(thrEl)thrEl.value=String(settings.dynamicThreshold);
@@ -159,6 +159,7 @@ async function changeLocalAuto(){
   else if(tab?.id!=null&&cvCandidateUrl(tab.url||''))r=await send('local-auto',{tabId:tab.id,subAction:'set',enabled,maxDelay,dynamicTimer,dynamicThreshold,settings});
   else throw Error('Buka Chess.com, World Chess, Lichess, atau Studio terlebih dahulu.');
   if(!r?.ok)throw Error(r?.error||'Auto Move belum siap.');
+  $('localAutoMove').checked=!!r.enabled;
   $('localAutoStatus').textContent=r.status||'';
  }catch(e){
   $('localAutoStatus').textContent=e.message;
