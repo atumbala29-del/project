@@ -1,6 +1,5 @@
 'use strict';
 const $=id=>document.getElementById(id);
-$('extensionVersion').textContent='V'+chrome.runtime.getManifest().version+' · Stockfish 19 Full';
 let boundTabId=null,boundUrl='',sessionToken='',lockedHintKey='',lockedHint=null;
 function resetHintLock(){lockedHintKey='';lockedHint=null;}
 function hintPositionKey(p,s){return p&&s?toFen(p)+'|'+s.orientation:'';}
@@ -50,15 +49,12 @@ function receive(msg){
  if(!position){$('fen').value=msg.placement+' ';$('engine').textContent='Menunggu FEN lengkap';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';status('Papan terbaca, tetapi riwayat langkah belum dapat diverifikasi. Tempel FEN lengkap jika pemulihan otomatis tidak tersedia.');if(retryCount<6){retryCount++;retryTimer=setTimeout(()=>{retryTimer=null;if(port&&snapshot?.key===msg.key&&!position)try{port.postMessage({type:'retry'});}catch{}},500);}return;}
  $('fen').value=toFen(position);run();
 }
-let threatPaintCache=null;
 function paint(){
  if(!port||!snapshot||!position||!boardReady)return;
- const marks=[],team=snapshot.orientation;
- if(!threatPaintCache||threatPaintCache.position!==position||threatPaintCache.team!==team||threatPaintCache.pastLength!==verifiedPast.length){threatPaintCache={position,team,pastLength:verifiedPast.length,finished:!!gameOutcome(position,legal(position),historyCounts(position,verifiedPast)),incoming:null,outgoing:null};}
- const finished=threatPaintCache.finished;
- if(!finished&&settings.threat)for(const a of (threatPaintCache.incoming??=cvTacThreats(position,team).slice(0,5))){for(const i of a.sources)marks.push({square:square(i),kind:'source'});for(const i of a.targets)marks.push({square:square(i),kind:'target'});}
+ const marks=[],team=snapshot.orientation,finished=!!gameOutcome(position,legal(position),historyCounts(position,verifiedPast));
+ if(!finished&&settings.threat)for(const a of cvTacThreats(position,team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'source'});for(const i of a.targets)marks.push({square:square(i),kind:'target'});}
  // Reverse the defending side to find our own threats, using the same legal exchange criteria.
- if(!finished&&settings.ownThreat)for(const a of (threatPaintCache.outgoing??=cvTacThreats(position,-team).slice(0,5))){for(const i of a.sources)marks.push({square:square(i),kind:'own-source'});for(const i of a.targets)marks.push({square:square(i),kind:'own-target'});}
+ if(!finished&&settings.ownThreat)for(const a of cvTacThreats(position,-team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'own-source'});for(const i of a.targets)marks.push({square:square(i),kind:'own-target'});}
  if(!finished&&settings.tactics&&tacticalMark){for(const i of tacticalMark.sources)marks.push({square:square(i),kind:'source'});for(const i of tacticalMark.targets)marks.push({square:square(i),kind:'target'});}
  if(!finished&&settings.gradeOpponent)for(const capture of punishCaptures){marks.push({square:capture.source,kind:'capture-source'});marks.push({square:capture.target,kind:'capture-target'});}
  const recommendation=!finished&&settings.hint&&hint&&position.t===team?{from:square(hint.move[0]),to:square(hint.move[1]),brilliant:!!hint.brilliant,promotion:hint.move[2]||''}:null;

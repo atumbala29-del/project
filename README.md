@@ -99,10 +99,3 @@ Optional local-board Auto Move uses a fresh validated Stockfish recommendation f
 
 ### Side Panel: local bot controls
 Side Panel can control Auto Move only when the active tab is the extension's own Studio. Open local practice, select bottom side or opponent bot, then enable the checkbox. The engine moves only on the selected local side; the other side is manual. Controls send messages only to the exact active Studio tab and the Studio accepts messages only from its own extension panel. No external site board automation is added. The four existing bridge files are unchanged.
-
-## V1.3.29 — Stability and practice boundaries
-Load this repository directly using Chrome Developer Mode > Load unpacked; no build step is required for the bundled extension. Use the Side Panel on the currently active tab. Chess.com dedicated computer practice and standalone analysis are supported; World Chess requires visible bot, non-rated, Hint and Undo indicators; Lichess is limited to standalone analysis. Multiplayer routes and game-ID analysis routes are excluded. Auto Move is restricted to bot practice and local Studio; standalone analysis is read-only. Browser DOM compatibility still requires real-browser testing.
-
-Fix dynamic depth 10 / time 1s acceptance, preserve user engine preferences, recover verified FEN when history changes despite identical placement, count repetition from verified history, check host responsiveness before watchdog recovery, and clear stale sessions on navigation. Threat calculations are cached for each verified position. The Side Panel displays the manifest version and avoids overlapping polling requests.
-
-Run `node regression-test.cjs` from the repository root for dependency-free regression checks (Node.js required). This does not replace Chrome integration or WASM performance testing.
