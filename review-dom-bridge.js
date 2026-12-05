@@ -236,18 +236,33 @@
   if(Date.now()>=deadline){autoMoveIssue='Input tidak mengubah papan. Nonaktifkan lalu aktifkan Auto Move untuk mencoba ulang.';finishAutoMove(job);return;}
   moveLater(job,60,()=>finishAfterPosition(job,deadline));
  }
- function resolvePromotionOnce(job,moveColor,toX,toY,deadline=Date.now()+1000){
-  if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
-  const cur=boardSnapshot();
-  if(cur&&cur.key!==job.key&&pieceAtSquare(cur.placement,job.from)!==job.piece&&pieceAtSquare(cur.placement,job.to)?.toLowerCase()!=='p'){finishAutoMove(job);return;}
-  const target=findPromotionElement(moveColor,toX,toY);
-  if(target){
-   // One selection only; never click an empty coordinate or retry a submitted promotion.
-   target.click();
-   finishAfterPosition(job);
-   return;
+ // Restore the promotion-menu input sequence without repeating the board drag.
+ function promotionCompleted(job,moveColor){
+  const cur=boardSnapshot(),queen=moveColor==='w'?'Q':'q';
+  return !!cur&&cur.key!==job.key&&pieceAtSquare(cur.placement,job.from)!==job.piece&&pieceAtSquare(cur.placement,job.to)===queen;
+ }
+ function clickPromotionTarget(target,job,moveColor){
+  const r=target.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+  const active=()=>moveJobCurrent(job)&&target.isConnected!==false&&isVisibleBox(target)&&!promotionCompleted(job,moveColor);
+  // A choice can be consumed on pointerdown, mousedown, pointerup or click.
+  // Stop immediately once the menu closes or the promotion is confirmed.
+  for(const [send,type,buttons] of [[sendPtr,'pointerdown',1],[sendMouse,'mousedown',1],[sendPtr,'pointerup',0],[sendMouse,'mouseup',0],[sendMouse,'click',0]]){
+   if(!active())return;
+   send(target,type,x,y,buttons);
   }
-  if(Date.now()>=deadline){finishAutoMove(job);return;}
+ }
+ function resolvePromotionOnce(job,moveColor,toX,toY,deadline=Date.now()+2500){
+  if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
+  if(promotionCompleted(job,moveColor)){autoMoveIssue='';finishAutoMove(job);return;}
+  if(!job.promotionSelected){
+   const target=findPromotionElement(moveColor,toX,toY);
+   if(target){
+    job.promotionSelected=true;
+    clickPromotionTarget(target,job,moveColor);
+   }
+  }
+  if(promotionCompleted(job,moveColor)){autoMoveIssue='';finishAutoMove(job);return;}
+  if(Date.now()>=deadline){autoMoveIssue='Promosi otomatis ke ratu belum terkonfirmasi.';finishAutoMove(job);return;}
   moveLater(job,60,()=>resolvePromotionOnce(job,moveColor,toX,toY,deadline));
  }
  function executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor){
