@@ -1,8 +1,0 @@
-{"opening":"e2e4 e7e5 g1f3 b8c6 f1b5 a7a6","v22":"white","plies":140,"result":"Hitam menang · skakmat","fen":"1q6/q7/8/K6k/8/8/8/8 w - - 4 71"}
-{"opening":"e2e4 e7e5 g1f3 b8c6 f1b5 a7a6","v22":"black","plies":176,"result":"cutoff","fen":"8/4R3/3k4/8/8/5K2/7r/8 w - - 55 89"}
-{"opening":"d2d4 d7d5 c2c4 e7e6 b1c3 g8f6","v22":"white","plies":89,"result":"Putih menang · skakmat","fen":"r3k1R1/1R6/n4pN1/3p4/P5P1/4P3/3K4/8 b - - 0 45"}
-{"opening":"d2d4 d7d5 c2c4 e7e6 b1c3 g8f6","v22":"black","plies":64,"result":"Hitam menang · skakmat","fen":"5r1k/2pb2p1/1p4q1/p2Bp3/P3P2r/2P2P2/5R1K/3Q3R w - - 0 33"}
-{"opening":"c2c4 e7e5 b1c3 g8f6 g2g3 d7d5","v22":"white","plies":91,"result":"Putih menang · skakmat","fen":"7R/5p2/2p2P2/1p2pR2/2n1P1pk/p1P3r1/4K3/8 b - - 5 46"}
-{"opening":"c2c4 e7e5 b1c3 g8f6 g2g3 d7d5","v22":"black","plies":104,"result":"Hitam menang · skakmat","fen":"8/6p1/4bp2/4p2p/4P2P/6P1/3k4/1Kq5 w - - 8 53"}
-{"opening":"g1f3 d7d5 c2c4 e7e6 g2g3 g8f6","v22":"white","plies":167,"result":"Putih menang · skakmat","fen":"4Q3/5kr1/5Np1/6K1/5p2/8/8/8 b - - 11 84"}
-{"opening":"g1f3 d7d5 c2c4 e7e6 g2g3 g8f6","v22":"black","plies":112,"result":"Hitam menang · skakmat","fen":"4r3/8/p2p4/Kq3k2/8/P7/8/8 w - - 0 57"}

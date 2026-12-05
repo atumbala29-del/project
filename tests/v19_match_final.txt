@@ -1,5 +1,0 @@
-MATCH {"game":1,"newWhite":true,"opening":"","ply":48,"end":"limit","materialFor19":360}
-MATCH {"game":2,"newWhite":false,"opening":"","ply":48,"end":"limit","materialFor19":180}
-MATCH {"game":3,"newWhite":true,"opening":"e2e4 e7e5 g1f3 b8c6","ply":48,"end":"limit","materialFor19":100}
-MATCH {"game":4,"newWhite":false,"opening":"e2e4 e7e5 g1f3 b8c6","ply":48,"end":"limit","materialFor19":245}
-SUMMARY {"v19win":0,"v18win":0,"drawOrUnfinished":4}
