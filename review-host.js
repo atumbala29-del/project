@@ -3,11 +3,11 @@ const $=id=>document.getElementById(id);
 let boundTabId=null,boundUrl='',sessionToken='',lockedHintKey='',lockedHint=null;
 function resetHintLock(){lockedHintKey='';lockedHint=null;}
 function hintPositionKey(p,s){return p&&s?toFen(p)+'|'+s.orientation:'';}
-function showHint(){if(!hint)return;$('suggestion').textContent=(hint.brilliant?'Brilian !! · ':'Terbaik · ')+hint.notation+' · '+cvGradeScore(hint.score)+' · Depth '+hint.depth+' · '+hint.line.join(' ');}
+function showHint(){if(!hint)return;const label=hint.limited?'ELO '+hint.elo+' · ':hint.brilliant?'Brilian !! · ':'Terbaik · ';$('suggestion').textContent=label+hint.notation+(Number.isFinite(hint.score)?' · '+cvGradeScore(hint.score):'')+(Number.isInteger(hint.depth)?' · Depth '+hint.depth:'')+' · '+hint.line.join(' ');}
 let engineInit=null,engineConfig='',phase='',jobs=Promise.resolve(),rootCache=new Map(),lastPlayerStep=null,lastOpponentStep=null,opponentStep=null,opponentMark=null,punishCaptures=[],opponentText='',tabId=null,gradeMark=null,gradeCache=new Map(),patternItems=[],port=null,snapshot=null,position=null,previous=null,worker=null,serial=0,hint=null,tacticalMark=null,gradeText='',attachSerial=0,boardReady=false,lastVerified=null,retryCount=0,retryTimer=null;
 const maxThreads=Math.max(1,Math.min(32,navigator.hardwareConcurrency||4));
-const settings={autoMove:false,instant:false,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60};
-try{const saved=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of ['hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof saved[k]==='boolean')settings[k]=saved[k];Object.assign(settings,cvShortcutSettings(saved));if(['realtime','adaptive','final'].includes(saved.hintMode))settings.hintMode=saved.hintMode;if(['detail','coordinates'].includes(saved.voiceFormat))settings.voiceFormat=saved.voiceFormat;if(typeof saved.voiceName==='string'&&/^google\b/i.test(saved.voiceName)&&!/\b(?:male|pria|english)\b/i.test(saved.voiceName)&&saved.voiceName.length<=256)settings.voiceName=saved.voiceName;for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(saved[k]))settings[k]=saved[k];}catch{}
+const settings={strengthMode:'maximum',elo:2000,autoMove:false,instant:false,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60};
+try{const saved=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of ['hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof saved[k]==='boolean')settings[k]=saved[k];Object.assign(settings,cvShortcutSettings(saved));if(['maximum','elo'].includes(saved.strengthMode))settings.strengthMode=saved.strengthMode;if(cvValidElo(saved.elo))settings.elo=saved.elo;if(['realtime','adaptive','final'].includes(saved.hintMode))settings.hintMode=saved.hintMode;if(['detail','coordinates'].includes(saved.voiceFormat))settings.voiceFormat=saved.voiceFormat;if(typeof saved.voiceName==='string'&&/^google\b/i.test(saved.voiceName)&&!/\b(?:male|pria|english)\b/i.test(saved.voiceName)&&saved.voiceName.length<=256)settings.voiceName=saved.voiceName;for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(saved[k]))settings[k]=saved[k];}catch{}
 for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e)continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceRepeatKey','connectKey','disconnectKey','voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();};}
 function status(s){$('status').textContent=s;}
@@ -103,13 +103,22 @@ async function getEngine(){
  }
  const w=worker;await engineInit;return w;
 }
+function cvLimitedHint(fen,result,elo){
+ if(!result||!cvValidElo(elo))return null;
+ try{
+  const p=parseFen(fen),move=legal(p).find(m=>uc(m)===result.best);
+  if(!move)return null;
+  const replay=cvOpportunityReplay(p,result.bestLine||result.best,result.best);
+  return {move,notation:san(p,move),score:Number.isFinite(result.bestScore)?result.bestScore:null,depth:Number.isInteger(result.depth)?result.depth:null,reason:'Pilihan asli Stockfish dengan target ELO '+elo+'.',line:replay.san,side:p.t,brilliant:null,limited:true,elo};
+ }catch{return null;}
+}
 function run(){
  cancel();clear();$('suggestion').textContent='';$('lastGrade').textContent=settings.grade?gradeText:'';$('opponentGrade').textContent=settings.gradeOpponent?opponentText:'';
  if(!port||!snapshot||!position||!boardReady)return;
  status('Papan terhubung · '+(snapshot.mode==='computer'?'Lawan Bot':'Analisis')+' · '+(snapshot.orientation===1?'Putih':'Hitam')+' di bawah');
  const id=serial,p=position,prev=previous,instant=settings.instant===true;
  const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice||settings.autoMove)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,null);
- const finalMode=settings.hintMode==='final',adaptiveMode=settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
+ const limited=settings.strengthMode==='elo',targetElo=settings.elo,finalMode=limited||settings.hintMode==='final',adaptiveMode=!limited&&settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
  if(!finalMode||lockedHintKey!==lockKey)resetHintLock();
  if(finalMode&&wantHint&&lockedHint)hint=lockedHint;
  const searchHint=wantHint&&!hint;
@@ -155,7 +164,7 @@ function run(){
     const current=()=>id===serial&&boardReady&&hintPositionKey(position,snapshot)===lockKey;
     const publish=(r,completed=false)=>{
      if(!current()||(finalMode&&!completed)||(adaptiveMode&&!completed&&(!r||r.depth<minHintDepth)))return;
-     const v=cvHintValidate(fen,r);if(!v)return;
+     const v=limited?cvLimitedHint(fen,r,targetElo):cvHintValidate(fen,r);if(!v)return;
      if(finalMode){lockedHintKey=lockKey;lockedHint=v;}
      hint=v;showHint();try{paint();}catch{}
     };
@@ -163,7 +172,7 @@ function run(){
     const remember=records=>{if(worker===w&&!w.closed)cacheRoot(fen,records);};
     // Critical mode uses a single principal variation and publishes the first
     // legal Stockfish result; normal analysis retains the original MultiPV path.
-    const r=instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
+    const r=limited?await w.recommendLimited(fen,settings.depth,settings.seconds*1000,targetElo):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
     if(!current())return;
     publish(r,true);
     if(!hint)$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';
@@ -186,6 +195,8 @@ function run(){
 }
 function applySettings(next){
  if(!next)return;
+ if(['maximum','elo'].includes(next.strengthMode)&&settings.strengthMode!==next.strengthMode){resetHintLock();settings.strengthMode=next.strengthMode;}
+ if(cvValidElo(next.elo)&&settings.elo!==next.elo){resetHintLock();settings.elo=next.elo;}
  if(['realtime','adaptive','final'].includes(next.hintMode)&&settings.hintMode!==next.hintMode){resetHintLock();settings.hintMode=next.hintMode;}
  if(['depth','seconds','threads','hash'].some(k=>typeof next[k]==='number'&&next[k]!==settings[k]))resetHintLock();
  for(const k of ['autoMove','instant','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];

@@ -25,8 +25,20 @@ function cvWebComparable(root,played,uci){
  }
  return out;
 }
+const CV_ELO_MIN=1320,CV_ELO_MAX=3190;
+function cvValidElo(value){return Number.isInteger(value)&&value>=CV_ELO_MIN&&value<=CV_ELO_MAX;}
+function cvWebSelectedMove(records){
+ const best=records?.bestmove;
+ if(!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(best||''))return null;
+ // In limited-strength mode Stockfish can deliberately select a move other
+ // than the top PV. Never substitute PV1 for its final bestmove.
+ for(const [depth,row] of [...records.entries()].sort((a,b)=>b[0]-a[0])){
+  for(const candidate of row.values())if(candidate.move===best)return {best,bestScore:candidate.score,bestLine:candidate.line,depth};
+ }
+ return {best,bestScore:null,bestLine:best,depth:null};
+}
 class CvWebEngine{
- constructor(resources={}){this.resources=cvWebResources(resources);this.worker=new Worker(this.resources.threads>1?'vendor/stockfish-19.js':'vendor/stockfish-19-single.js');this.wait=null;this.closed=false;this.name='';this.searching=false;this.interrupted=false;this.worker.onmessage=e=>{for(const l of String(e.data).split(/\r?\n/)){if(l.startsWith('id name '))this.name=l.slice(8);this.wait?.accept(l);}};this.worker.onerror=e=>this.fail(Error('Stockfish gagal dimuat: '+(e.message||'worker error')));}
+ constructor(resources={}){this.resources=cvWebResources(resources);this.worker=new Worker(this.resources.threads>1?'vendor/stockfish-19.js':'vendor/stockfish-19-single.js');this.wait=null;this.closed=false;this.name='';this.eloRange=null;this.limitSupported=false;this.searching=false;this.interrupted=false;this.worker.onmessage=e=>{for(const l of String(e.data).split(/\r?\n/)){if(l.startsWith('id name '))this.name=l.slice(8);this.wait?.accept(l);}};this.worker.onerror=e=>this.fail(Error('Stockfish gagal dimuat: '+(e.message||'worker error')));}
  fail(e){if(this.wait){const w=this.wait;this.wait=null;clearTimeout(w.timer);w.reject(e);}}
  stopSearch(){if(this.searching&&!this.interrupted){this.interrupted=true;this.worker.postMessage('stop');}}
  close(){this.closed=true;this.fail(Error('dibatalkan'));this.worker.terminate();}
@@ -34,8 +46,19 @@ class CvWebEngine{
   if(this.closed||this.wait)return Promise.reject(Error('mesin sibuk'));
   return new Promise((resolve,reject)=>{const w={reject,timer:null,accept:l=>{consume?.(l);if(match(l)){clearTimeout(w.timer);this.wait=null;resolve(l);}}};this.wait=w;w.timer=setTimeout(()=>{this.fail(Error('Stockfish timeout'));this.close();},timeout);try{for(const c of commands)this.worker.postMessage(c);}catch(e){this.fail(e);}});
  }
- async init(){await this.exchange(['uci'],l=>l==='uciok',null,45000);if(!/Stockfish\s+19(?:\b|\.)/i.test(this.name))throw Error('Versi mesin tidak sesuai: '+this.name);await this.exchange(['setoption name Threads value '+this.resources.threads,'setoption name Hash value '+this.resources.hash,'setoption name UCI_LimitStrength value false','setoption name Skill Level value 20','isready'],l=>l==='readyok',null,10000);}
- async search(fen,depth,ms,multi,uci,onProgress,onRecords,minProgressDepth=8){const records=new Map();await this.exchange(['setoption name MultiPV value '+multi,'isready'],l=>l==='readyok',null,10000);this.searching=true;this.interrupted=false;try{await this.exchange(['position fen '+fen,'go depth '+depth+' movetime '+ms+(uci?' searchmoves '+uci:'')],l=>l.startsWith('bestmove '),l=>{cvWebInfo(l,records);if(onRecords)onRecords(records);if(onProgress){const r=cvWebComparable(records,null,null);if(r&&r.depth>=minProgressDepth&&(r.secondMove||multi===1))onProgress(r);}},ms+15000);return records;}finally{this.searching=false;}}
+ async init(){await this.exchange(['uci'],l=>l==='uciok',l=>{const r=l.match(/^option name UCI_Elo type spin default \d+ min (\d+) max (\d+)\s*$/i);if(r)this.eloRange={min:Number(r[1]),max:Number(r[2])};if(/^option name UCI_LimitStrength type check\b/i.test(l))this.limitSupported=true;},45000);if(!/Stockfish\s+19(?:\b|\.)/i.test(this.name))throw Error('Versi mesin tidak sesuai: '+this.name);await this.exchange(['setoption name Threads value '+this.resources.threads,'setoption name Hash value '+this.resources.hash,'setoption name UCI_LimitStrength value false','setoption name Skill Level value 20','isready'],l=>l==='readyok',null,10000);}
+ async search(fen,depth,ms,multi,uci,onProgress,onRecords,minProgressDepth=8){const records=new Map();await this.exchange(['setoption name MultiPV value '+multi,'isready'],l=>l==='readyok',null,10000);this.searching=true;this.interrupted=false;try{const final=await this.exchange(['position fen '+fen,'go depth '+depth+' movetime '+ms+(uci?' searchmoves '+uci:'')],l=>l.startsWith('bestmove '),l=>{cvWebInfo(l,records);if(onRecords)onRecords(records);if(onProgress){const r=cvWebComparable(records,null,null);if(r&&r.depth>=minProgressDepth&&(r.secondMove||multi===1))onProgress(r);}},ms+15000);records.bestmove=String(final).split(/\s+/)[1]||'';return records;}finally{this.searching=false;}}
+ async recommendLimited(fen,depth,ms,elo){
+  if(!cvValidElo(elo)||!this.limitSupported||!this.eloRange||elo<this.eloRange.min||elo>this.eloRange.max)throw Error('Target ELO tidak didukung oleh engine ini.');
+  try{
+   await this.exchange(['setoption name UCI_Elo value '+elo,'setoption name UCI_LimitStrength value true','isready'],l=>l==='readyok',null,10000);
+   const records=await this.search(fen,depth,ms,1,undefined,undefined,undefined);
+   return cvWebSelectedMove(records);
+  }finally{
+   // Grading and maximum mode must continue using full-strength evaluation.
+   if(!this.closed)await this.exchange(['setoption name UCI_LimitStrength value false','setoption name Skill Level value 20','isready'],l=>l==='readyok',null,10000);
+  }
+ }
  async analyze(fen,depth,ms,uci,onProgress,onRecords){
   const root=await this.search(fen,depth,uci?Math.floor(ms/2):ms,2,undefined,uci?undefined:onProgress,uci?undefined:onRecords);
   if(this.interrupted&&uci)return cvWebComparable(root,null,uci);
