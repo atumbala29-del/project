@@ -3,7 +3,7 @@
  document.getElementById('cv-mobile-hud')?.remove();
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
- let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
+ let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',autoMoveJob=null,trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
  const safeSend=msg=>{
   if(!chrome.runtime?.id)return Promise.reject(new Error('invalidated'));
   try{return chrome.runtime.sendMessage(msg);}catch(e){return Promise.reject(e);}
@@ -203,160 +203,90 @@
   }
   return null;
  }
- function clickPromotionTarget(el,fallbackX,fallbackY){
-  const r=el?.getBoundingClientRect?.();
-  const x=(r&&r.width>0)?r.left+r.width/2:fallbackX;
-  const y=(r&&r.height>0)?r.top+r.height/2:fallbackY;
-  const target=el||deepElementFromPoint(x,y);
-  if(!target)return;
-  sendPtr(target,'pointerdown',x,y,1);
-  sendMouse(target,'mousedown',x,y,1);
-  sendPtr(target,'pointerup',x,y,0);
-  sendMouse(target,'mouseup',x,y,0);
-  sendMouse(target,'click',x,y,0);
-  try{target.click?.();}catch{}
+ function clearPendingAutoMove(){
+  if(autoMoveTimer!==null)clearTimeout(autoMoveTimer);
+  autoMoveTimer=null;pendingAutoArrow=null;pendingAutoKey='';
  }
- function resolvePromotionToQueen(key,fromSquare,pawnPiece,moveColor,toX,toY,done){
-  let attempts=0;
-  const step=()=>{
-   const cur=boardSnapshot();
-   if(cur&&cur.key!==key&&pieceAtSquare(cur.placement,fromSquare)!==pawnPiece){
-    done();
-    return;
-   }
-   const promoEl=findPromotionElement(moveColor,toX,toY);
-   clickPromotionTarget(promoEl,toX,toY);
-   if(++attempts<6){
-    setTimeout(step,90);
-    return;
-   }
-   done();
-  };
-  setTimeout(step,50);
+ function moveJobCurrent(job){
+  return autoMoveJob===job&&connection&&autoMove.enabled&&job.generation===eventGeneration&&job.token===sessionToken&&location.href===boundUrl;
  }
- function executeLichessMove(cur,key,fromCoord,toCoord,fromSquare,toSquare,piece,isPromotion,moveColor){
-  const kbInput=Array.from(document.querySelectorAll('.keyboard-move input, input.mousetrap, input[placeholder*="move" i], input[placeholder*="gerakan" i]')).find(el=>{
-   const r=el.getBoundingClientRect();
-   return r.width>0&&r.height>0&&!el.disabled;
-  });
-  if(kbInput){
-   const uci=fromSquare+toSquare+(isPromotion?'q':'');
-   const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
-   kbInput.focus();
-   if(setter)setter.call(kbInput,uci);
-   else kbInput.value=uci;
-   kbInput.dispatchEvent(new Event('input',{bubbles:true}));
-   kbInput.dispatchEvent(new Event('change',{bubbles:true}));
-   kbInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
-   kbInput.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
-   try{kbInput.blur();}catch{}
+ function finishAutoMove(job,cancel=false){
+  if(autoMoveJob!==job)return;
+  if(job.timer!==null)clearTimeout(job.timer);
+  job.timer=null;
+  if(cancel&&job.release){try{job.release();}catch{}}
+  job.release=null;autoMoveJob=null;trustedMoving=false;
+ }
+ function cancelAutoMove(){
+  clearPendingAutoMove();
+  if(autoMoveJob)finishAutoMove(autoMoveJob,true);
+ }
+ function moveLater(job,ms,fn){
+  if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
+  job.timer=setTimeout(()=>{
+   job.timer=null;
+   if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
+   try{fn();}catch{finishAutoMove(job,true);}
+  },ms);
+ }
+ function finishAfterPosition(job,deadline=Date.now()+1000){
+  if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
+  const cur=boardSnapshot();
+  if((cur&&cur.key!==job.key)||Date.now()>=deadline){finishAutoMove(job);return;}
+  moveLater(job,60,()=>finishAfterPosition(job,deadline));
+ }
+ function resolvePromotionOnce(job,moveColor,toX,toY,deadline=Date.now()+1000){
+  if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
+  const cur=boardSnapshot();
+  if(cur&&cur.key!==job.key&&pieceAtSquare(cur.placement,job.from)!==job.piece&&pieceAtSquare(cur.placement,job.to)?.toLowerCase()!=='p'){finishAutoMove(job);return;}
+  const target=findPromotionElement(moveColor,toX,toY);
+  if(target){
+   // One selection only; never click an empty coordinate or retry a submitted promotion.
+   target.click();
+   finishAfterPosition(job);
    return;
   }
-  const rect=cur.board.getBoundingClientRect();
-  const fromX=rect.left+(fromCoord[0]+0.5)*(rect.width/8);
-  const fromY=rect.top+(fromCoord[1]+0.5)*(rect.height/8);
-  const toX=rect.left+(toCoord[0]+0.5)*(rect.width/8);
-  const toY=rect.top+(toCoord[1]+0.5)*(rect.height/8);
-  trustedMoving=true;
-  const cFrom=deepElementFromPoint(fromX,fromY)||cur.board;
-  sendPtr(cFrom,'pointerdown',fromX,fromY,1);
-  sendMouse(cFrom,'mousedown',fromX,fromY,1);
-  sendPtr(cFrom,'pointerup',fromX,fromY,0);
-  sendMouse(cFrom,'mouseup',fromX,fromY,0);
-  sendMouse(cFrom,'click',fromX,fromY,0);
-  setTimeout(()=>{
-   const cTo=deepElementFromPoint(toX,toY)||cur.board;
-   sendPtr(cTo,'pointerdown',toX,toY,1);
-   sendMouse(cTo,'mousedown',toX,toY,1);
-   sendPtr(cTo,'pointerup',toX,toY,0);
-   sendMouse(cTo,'mouseup',toX,toY,0);
-   sendMouse(cTo,'click',toX,toY,0);
-   if(isPromotion){
-    resolvePromotionToQueen(key,fromSquare,piece,moveColor,toX,toY,()=>{trustedMoving=false;held=null;});
-   }else{
-    setTimeout(()=>{trustedMoving=false;held=null;},60);
-   }
-  },65);
+  if(Date.now()>=deadline){finishAutoMove(job);return;}
+  moveLater(job,60,()=>resolvePromotionOnce(job,moveColor,toX,toY,deadline));
  }
- function executeBoardMove(cur,key,fromCoord,toCoord,fromSquare,toSquare,piece,isPromotion,moveColor){
+ function executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor){
+  const rect=cur.board.getBoundingClientRect();
+  const fromX=rect.left+(fromCoord[0]+0.5)*(rect.width/8),fromY=rect.top+(fromCoord[1]+0.5)*(rect.height/8);
+  const toX=rect.left+(toCoord[0]+0.5)*(rect.width/8),toY=rect.top+(toCoord[1]+0.5)*(rect.height/8);
+  const afterInput=()=>{job.release=null;if(isPromotion)resolvePromotionOnce(job,moveColor,toX,toY);else finishAfterPosition(job);};
   if(cvLichessRoute(location.href)){
-   executeLichessMove(cur,key,fromCoord,toCoord,fromSquare,toSquare,piece,isPromotion,moveColor);
-   return;
+   const kbInput=Array.from(document.querySelectorAll('.keyboard-move input, input.mousetrap, input[placeholder*="move" i], input[placeholder*="gerakan" i]')).find(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&!el.disabled;});
+   if(kbInput){
+    const uci=job.from+job.to+(isPromotion?'q':'');
+    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+    kbInput.focus();
+    if(setter)setter.call(kbInput,uci);else kbInput.value=uci;
+    kbInput.dispatchEvent(new Event('input',{bubbles:true}));
+    kbInput.dispatchEvent(new Event('change',{bubbles:true}));
+    kbInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
+    kbInput.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
+    try{kbInput.blur();}catch{}
+    finishAfterPosition(job);
+    return;
+   }
   }
-  const rect=cur.board.getBoundingClientRect();
-  const fromX=rect.left+(fromCoord[0]+0.5)*(rect.width/8);
-  const fromY=rect.top+(fromCoord[1]+0.5)*(rect.height/8);
-  const toX=rect.left+(toCoord[0]+0.5)*(rect.width/8);
-  const toY=rect.top+(toCoord[1]+0.5)*(rect.height/8);
-  const finish=()=>{
-   trustedMoving=false;
-   held=null;
-  };
-  if(isPromotion){
-   trustedMoving=true;
-   const pFrom=deepElementFromPoint(fromX,fromY)||cur.board;
-   sendPtr(pFrom,'pointerdown',fromX,fromY,1);
-   sendMouse(pFrom,'mousedown',fromX,fromY,1);
-   setTimeout(()=>{
-    const midX=(fromX+toX)/2,midY=(fromY+toY)/2;
-    sendPtr(document,'pointermove',midX,midY,1);
-    sendMouse(document,'mousemove',midX,midY,1);
-    const pTo=deepElementFromPoint(toX,toY)||cur.board;
-    sendPtr(pTo,'pointermove',toX,toY,1);
-    sendMouse(pTo,'mousemove',toX,toY,1);
-    setTimeout(()=>{
-     const pDrop=deepElementFromPoint(toX,toY)||cur.board;
-     sendPtr(pDrop,'pointerup',toX,toY,0);
-     sendMouse(pDrop,'mouseup',toX,toY,0);
-     resolvePromotionToQueen(key,fromSquare,piece,moveColor,toX,toY,finish);
-    },35);
-   },35);
-   return;
-  }
-  const runClickFallback=()=>{
-   const s3=boardSnapshot();
-   if(!s3||s3.key!==key||pieceAtSquare(s3.placement,fromSquare)!==piece){finish();return;}
-   const cFrom=deepElementFromPoint(fromX,fromY)||s3.board;
-   sendPtr(cFrom,'pointerdown',fromX,fromY,1);
-   sendPtr(cFrom,'pointerup',fromX,fromY,0);
-   sendMouse(cFrom,'click',fromX,fromY,0);
-   setTimeout(()=>{
-    const cTo=deepElementFromPoint(toX,toY)||s3.board;
-    sendPtr(cTo,'pointerdown',toX,toY,1);
-    sendPtr(cTo,'pointerup',toX,toY,0);
-    sendMouse(cTo,'click',toX,toY,0);
-    setTimeout(finish,60);
-   },55);
-  };
-  const runMouseDragFallback=()=>{
-   const s2=boardSnapshot();
-   if(!s2||s2.key!==key||pieceAtSquare(s2.placement,fromSquare)!==piece){finish();return;}
-   const mFrom=deepElementFromPoint(fromX,fromY)||s2.board;
-   sendMouse(mFrom,'mousedown',fromX,fromY,1);
-   setTimeout(()=>{
-    sendMouse(document,'mousemove',(fromX+toX)/2,(fromY+toY)/2,1);
-    const mTo=deepElementFromPoint(toX,toY)||s2.board;
-    sendMouse(mTo,'mousemove',toX,toY,1);
-    setTimeout(()=>{
-     const mDrop=deepElementFromPoint(toX,toY)||s2.board;
-     sendMouse(mDrop,'mouseup',toX,toY,0);
-     setTimeout(runClickFallback,90);
-    },30);
-   },30);
-  };
-  trustedMoving=true;
-  const pFrom=deepElementFromPoint(fromX,fromY)||cur.board;
-  sendPtr(pFrom,'pointerdown',fromX,fromY,1);
-  setTimeout(()=>{
-   sendPtr(document,'pointermove',(fromX+toX)/2,(fromY+toY)/2,1);
-   const pTo=deepElementFromPoint(toX,toY)||cur.board;
-   sendPtr(pTo,'pointermove',toX,toY,1);
-   setTimeout(()=>{
-    const pDrop=deepElementFromPoint(toX,toY)||cur.board;
-    sendPtr(pDrop,'pointerup',toX,toY,0);
-    setTimeout(runMouseDragFallback,90);
-   },30);
-  },30);
+  // Select exactly one input family for this attempt. Never chain pointer, mouse, and click fallbacks.
+  const mouse=cvWorldGameRoute(location.href)||cvLichessRoute(location.href);
+  const send=mouse?sendMouse:sendPtr;
+  const prefix=mouse?'mouse':'pointer';
+  const source=deepElementFromPoint(fromX,fromY)||cur.board;
+  job.release=()=>send(source,mouse?'mouseup':'pointercancel',fromX,fromY,0);
+  send(source,prefix+'down',fromX,fromY,1);
+  moveLater(job,30,()=>{
+   send(document,prefix+'move',(fromX+toX)/2,(fromY+toY)/2,1);
+   const target=deepElementFromPoint(toX,toY)||cur.board;
+   send(target,prefix+'move',toX,toY,1);
+   moveLater(job,30,()=>{
+    const drop=deepElementFromPoint(toX,toY)||cur.board;
+    send(drop,prefix+'up',toX,toY,0);
+    afterInput();
+   });
+  });
  }
  function getEffectiveAutoMoveDelayMs(){
   const baseMaxSec=Math.max(0,Number(autoMove.maxDelay)||0);
@@ -375,32 +305,30 @@
   return Math.floor(minMs+Math.random()*(maxMs-minMs));
  }
  function scheduleAutoMove(snap,arrow,key){
-  if(!autoMove.enabled||!arrow?.from||!arrow?.to)return;
-  if(lastAutoMoveKey===key){
-   if(autoMoveTimer!==null)pendingAutoArrow=arrow;
-   return;
-  }
-  const piece=pieceAtSquare(snap.placement,arrow.from);
-  if(!piece)return;
-  const moveColor=piece===piece.toUpperCase()?'w':'b';
-  if(!isBottomSideMove(moveColor,snap.orientation))return;
-  lastAutoMoveKey=key;
-  pendingAutoArrow=arrow;
-  if(autoMoveTimer!==null)clearTimeout(autoMoveTimer);
-  const delayMs=getEffectiveAutoMoveDelayMs();
+  if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||!arrow?.from||!arrow?.to||lastAutoMoveKey===key)return;
+  if(autoMoveTimer!==null&&pendingAutoKey===key){pendingAutoArrow=arrow;return;}
+  clearPendingAutoMove();
+  pendingAutoArrow=arrow;pendingAutoKey=key;
+  const generation=eventGeneration,token=sessionToken;
   autoMoveTimer=setTimeout(()=>{
-   autoMoveTimer=null;
-   const moveArrow=pendingAutoArrow||arrow;
-   pendingAutoArrow=null;
-   if(!connection||!autoMove.enabled||held!==null||!moveArrow?.from||!moveArrow?.to)return;
+   const moveArrow=pendingAutoArrow;
+   clearPendingAutoMove();
+   if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||held!==null||generation!==eventGeneration||token!==sessionToken||location.href!==boundUrl||lastAutoMoveKey===key||!moveArrow)return;
    const cur=boardSnapshot();
    if(!cur||!cur.board.isConnected||cur.key!==key)return;
+   const piece=pieceAtSquare(cur.placement,moveArrow.from);
+   if(!piece)return;
+   const moveColor=piece===piece.toUpperCase()?'w':'b';
+   if(!isBottomSideMove(moveColor,cur.orientation))return;
    const xy=s=>{if(!/^[a-h][1-8]$/.test(s))return null;const x=s.charCodeAt(0)-97,y=8-Number(s[1]);return cur.orientation===1?[x,y]:[7-x,7-y];};
    const fromCoord=xy(moveArrow.from),toCoord=xy(moveArrow.to);
    if(!fromCoord||!toCoord)return;
    const isPromotion=(piece==='P'&&moveArrow.to[1]==='8')||(piece==='p'&&moveArrow.to[1]==='1');
-   executeBoardMove(cur,key,fromCoord,toCoord,moveArrow.from,moveArrow.to,piece,isPromotion,moveColor);
-  },delayMs);
+   lastAutoMoveKey=key;
+   const job={key,from:moveArrow.from,to:moveArrow.to,piece,generation,token,timer:null,release:null};
+   autoMoveJob=job;trustedMoving=true;
+   try{executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor);}catch{finishAutoMove(job,true);}
+  },getEffectiveAutoMoveDelayMs());
  }
  function normalizeSanFigurines(s){
   return String(s||'').replace(/[♔♚]/g,'K').replace(/[♕♛]/g,'Q').replace(/[♖♜]/g,'R').replace(/[♗♝]/g,'B').replace(/[♘♞]/g,'N').replace(/[♙♟]/g,'');
@@ -639,11 +567,11 @@
   return {board,placement,orientation,mode,key:placement+'|'+orientation+'|'+mode};
  }
  function stop(retain=false){
+  cancelAutoMove();
   eventGeneration++;sessionToken='';trustedMoving=false;
   clearPaintWatchdog();
   stopKeepAlivePort();
-  if(autoMoveTimer!==null)clearTimeout(autoMoveTimer);
-  autoMoveTimer=null;pendingAutoArrow=null;lastAutoMoveKey='';
+  lastAutoMoveKey='';
   clear();stopFallbackSpeech();
   if(timer!==null)clearInterval(timer);
   timer=null;connection=false;stable=last=lastHistoryKey='';count=0;committed=null;held=null;invalidSince=0;retry=false;sessionUrl='';voiceBusy=false;repeatArmed=false;keyArmed=mouseArmed=null;
@@ -661,7 +589,7 @@
   if(!connection)return;
   if(!chrome.runtime?.id){stop();return;}
   if(location.href!==boundUrl||!cvCandidateUrl(location.href)||(sessionUrl&&cvWorldGameRoute(sessionUrl)&&(location.href!==sessionUrl||!cvWorldPracticeUi()))){emit({type:'practice-ended'});stop();return;}
-  if(held!==null)return;
+  if(held!==null||trustedMoving)return;
   const snap=boardSnapshot();
   if(!snap){
    stable='';count=0;
@@ -676,7 +604,7 @@
   const histKey=currentHistories.map(h=>h.join(' ')).join('|');
   if(last===snap.key&&lastHistoryKey===histKey&&!retry)return;
   retry=false;
-  if(last!==snap.key){clear();if(autoMoveTimer!==null){clearTimeout(autoMoveTimer);autoMoveTimer=null;pendingAutoArrow=null;}}
+  if(last!==snap.key){clear();clearPendingAutoMove();if(lastAutoMoveKey!==snap.key)lastAutoMoveKey='';}
   last=snap.key;lastHistoryKey=histKey;committed=snap;
   emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds:readBottomClockSeconds()});
  }
@@ -723,11 +651,12 @@
     const nextMax=Number.isFinite(Number(msg.maxDelay))?Math.max(0,Number(msg.maxDelay)):autoMove.maxDelay;
     const nextDyn=typeof msg.dynamicTimer==='boolean'?msg.dynamicTimer:autoMove.dynamicTimer;
     const nextThr=Number.isFinite(Number(msg.dynamicThreshold))?Math.max(5,Number(msg.dynamicThreshold)):autoMove.dynamicThreshold;
+    const wasEnabled=autoMove.enabled;
     autoMove={enabled:!!msg.enabled,maxDelay:nextMax,dynamicTimer:nextDyn,dynamicThreshold:nextThr};
-    lastAutoMoveKey='';
-    if(autoMoveTimer!==null){clearTimeout(autoMoveTimer);autoMoveTimer=null;pendingAutoArrow=null;}
+    if(!autoMove.enabled)cancelAutoMove();
+    else if(!wasEnabled)clearPendingAutoMove();
     
-    if(autoMove.enabled&&connection&&last){retry=true;tick();}
+    if(autoMove.enabled&&connection&&last&&!trustedMoving&&!autoMoveJob){retry=true;tick();}
    }
    const stText=!autoMove.enabled?'Auto Move nonaktif.':autoMove.maxDelay>0?'Auto Move sisi bawah aktif (acak maks '+autoMove.maxDelay+' dtk).':'Auto Move sisi bawah aktif (langsung).';
    reply({ok:true,...autoMove,status:stText});
