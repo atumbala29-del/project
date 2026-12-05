@@ -85,7 +85,22 @@ function cvDomSanToken(value){
  const glyph={'♔':'K','♚':'K','♕':'Q','♛':'Q','♖':'R','♜':'R','♗':'B','♝':'B','♘':'N','♞':'N','♙':'','♟':''};
  return String(value||'').replace(/[♔♚♕♛♖♜♗♝♘♞♙♟]/g,c=>glyph[c]).replace(/[\uFE0E\uFE0F\u200B\u00A0]/g,'').replace(/\s+/g,'').replace(/^\d+\.{1,3}/,'').replace(/0/g,'O').replace(/[+#?!]+$/,'');
 }
-// A tilde denotes World Chess notation with an unlabelled figurine.
+// Distinguish an ordinary back-rank piece move from an incomplete promotion.
+function cvDomFigurineToken(raw,role){
+ const token=cvDomSanToken(raw);
+ if(!token)return null;
+ if(/^O-O(?:-O)?$/.test(token)||/^[KQRBN]/.test(token)||token.includes('=')){
+  return /=$/.test(token)&&/^[QRBN]$/.test(role||'')?token+role:token;
+ }
+ if(role==='P')return /^(?:[a-h]x|x)?[a-h][18]$/.test(token)?'~'+token:token;
+ if(role==='~')return '~'+token;
+ if(/^[KQRBN]$/.test(role||'')){
+  const marked=role+token;
+  return /^[QRBN]$/.test(role)&&/^(?:[a-h]x|x)?[a-h][18]$/.test(token)?'~'+marked:marked;
+ }
+ return token;
+}
+// A tilde denotes World Chess notation with an unlabelled figurine or a potentially ambiguous promotion.
 // Never invent its piece: search legal matches with a strict branching budget.
 function cvDomReplay(tokens,target){
  if(!Array.isArray(tokens)||!tokens.length||tokens.length>600)return null;
@@ -104,7 +119,15 @@ function cvDomReplay(tokens,target){
     // Figurine notation may omit the origin file for pawn captures (xc3).
     // Resolve only through legal pawn captures, then require a unique board match.
     const compactPawn=/^x[a-h][1-8](?:=[QRBN])?$/.test(token)&&/^[a-h]x/.test(s)&&s.slice(1)===token;
-    if(s!==token&&!compactPawn&&(!unknown||s.replace(/^[KQRBN]/,'')!==token))continue;
+    const promotion=s.match(/^((?:[a-h]x)?[a-h][18])=([QRBN])$/);
+    let compactPromotion=false;
+    if(unknown&&promotion){
+     const base=promotion[1],short=base.replace(/^[a-h](?=x)/,'');
+     const role=/^[QRBN]/.test(token)?token[0]:'';
+     const candidate=role?token.slice(1):token;
+     compactPromotion=(!role||role===promotion[2])&&(candidate===base||candidate===short);
+    }
+    if(s!==token&&!compactPawn&&!compactPromotion&&(!unknown||s.replace(/^[KQRBN]/,'')!==token))continue;
     const position=apply(p,m);
     next.push({position,steps:[...st.steps,{before:p,move:m,position}]});
     if(next.length>64)return null;
@@ -117,7 +140,7 @@ function cvDomReplay(tokens,target){
  return matches.length===1?matches[0]:null;
 }
 function cvDomRecover(previous,target,mode,histories){
- if(mode==='computer'&&Array.isArray(histories)){
+ if(Array.isArray(histories)){
   let found=null;
   for(const tokens of histories.slice(0,8)){
    const replay=cvDomReplay(tokens,target);if(!replay)continue;

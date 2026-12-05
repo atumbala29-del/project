@@ -372,27 +372,14 @@
   return '~';
  }
  function worldHistoryToken(node){
-  const notation=node.querySelector('[data-component="GameNotationMoveNotation"]');
+  const notation=node.matches?.('[data-component="GameNotationMoveNotation"]')?node:node.querySelector('[data-component="GameNotationMoveNotation"]');
   if(!notation)return null;
-  let raw=normalizeSanFigurines(notation.textContent.trim());
+  const raw=normalizeSanFigurines(notation.textContent.trim());
   if(!raw)return null;
-  if(/^O-O/.test(raw)||/^[KQRBN]/.test(raw))return cvDomSanToken(raw);
-  const svgPiece=worldPieceFromSvg(node);
-  const promoMatch=raw.match(/^([a-h](?:x[a-h])?[18])(?:=([KQRBN]?))?([+#]?)$/);
-  if(promoMatch){
-   let promo=promoMatch[2]||((svgPiece&&svgPiece!=='P'&&svgPiece!=='~')?svgPiece:'');
-   if(!promo){
-    const snap=cvWorldSnapshot();
-    const sq=promoMatch[1].slice(-2);
-    const onBoard=snap?pieceAtSquare(snap.placement,sq)?.toUpperCase():null;
-    promo=(onBoard&&['Q','R','B','N'].includes(onBoard))?onBoard:'Q';
-   }
-   return cvDomSanToken(promoMatch[1]+'='+promo+promoMatch[3]);
-  }
-  const value=cvDomSanToken(raw);
-  if(!value)return null;
-  if(!svgPiece||svgPiece==='P')return value;
-  return svgPiece+value;
+  // The SVG can be a rook/king or an unknown glyph, not necessarily a promotion.
+  const explicit=node.getAttribute?.('data-san')||node.getAttribute?.('data-move-san')||notation.getAttribute?.('data-san');
+  if(explicit)return cvDomSanToken(explicit);
+  return cvDomFigurineToken(raw,worldPieceFromSvg(node));
  }
  function lichessMoveToken(el){
   const sanEl=el.querySelector('san');
@@ -415,11 +402,22 @@
     if(!root.getClientRects().length)continue;
     const nodes=Array.from(root.querySelectorAll('[id^="move_"]')).filter(n=>n.querySelector('[data-component="GameNotationMoveNotation"]')&&!n.querySelector('[id^="move_"]'));
     const rows=indexedHistory(nodes,n=>Number(/^move_(\d+)_/.exec(n.id)?.[1]??NaN),worldHistoryToken);
-    if(!rows)continue;
-    const selected=rows.findIndex(x=>x.node.getAttribute('aria-current')==='true'||x.node.getAttribute('aria-pressed')==='true'||/(?:active|selected|current)/i.test(x.node.className));
-    if(selected>=0&&selected<rows.length-1)add(rows.slice(0,selected+1).map(x=>x.token));
-    add(rows.map(x=>x.token));
+    if(rows){
+     const selected=rows.findIndex(x=>x.node.getAttribute('aria-current')==='true'||x.node.getAttribute('aria-pressed')==='true'||/(?:active|selected|current)/i.test(x.node.className));
+     if(selected>=0&&selected<rows.length-1)add(rows.slice(0,selected+1).map(x=>x.token));
+     add(rows.map(x=>x.token));
+    }else{
+     // Some layouts use non-contiguous IDs or different move wrappers. DOM order
+     // is only a candidate; the host must replay it legally to the observed board.
+     const wrappers=nodes.length?nodes:Array.from(root.querySelectorAll('[data-component="GameNotationMoveNotation"]')).map(n=>n.closest('button,[role="button"],[id^="move_"]')||n.parentElement||n);
+     const unique=[...new Set(wrappers)];
+     if(unique.length&&unique.length<=600){
+      const tokens=unique.map(worldHistoryToken);
+      if(tokens.every(Boolean))add(tokens);
+     }
+    }
    }
+   if(!result.length&&cachedMoveHistory.length)add(cachedMoveHistory);
    return result;
   }
   if(cvLichessRoute(location.href)){
@@ -474,7 +472,7 @@
     }
    }
   }
-  if(!result.length)for(const tokens of legacyHistories())add(tokens);
+  for(const tokens of legacyHistories())add(tokens);
   if(!result.length&&cachedMoveHistory.length)add(cachedMoveHistory);
   return result;
  }
@@ -602,7 +600,7 @@
   invalidSince=0;
   if(snap.key!==stable){stable=snap.key;count=1;return;}
   if(++count<2)return;
-  const currentHistories=snap.mode==='computer'?histories():[];
+  const currentHistories=histories();
   const histKey=currentHistories.map(h=>h.join(' ')).join('|');
   if(last===snap.key&&lastHistoryKey===histKey&&!retry)return;
   retry=false;
@@ -620,9 +618,14 @@
   layer.setAttribute('data-cv-review-overlay','');Object.assign(layer.style,{position:'absolute',inset:'0',zIndex:'5',pointerEvents:'none'});
   const xy=s=>{if(!/^[a-h][1-8]$/.test(s))return null;const x=s.charCodeAt(0)-97,y=8-Number(s[1]);return snap.orientation===1?[x,y]:[7-x,7-y];};
   const colors={target:'#e55046',source:'#41a5e7',best:'#2fc9a5','capture-source':'#2fc96b','capture-target':'#ff9a32','own-source':'#54d87a','own-target':'#f5d04c'};
-  for(const item of Array.isArray(message.marks)?message.marks.slice(0,48):[]){
+  const distinct=new Map();
+  for(const item of Array.isArray(message.marks)?message.marks.slice(0,48):[])if(item&&xy(item.square)&&colors[item.kind])distinct.set(item.square+'|'+item.kind,item);
+  const squareCounts=new Map();
+  for(const item of distinct.values())if(!item.kind.startsWith('own-'))squareCounts.set(item.square,true);
+  const ownSources=new Set([...distinct.values()].filter(x=>x.kind==='own-source').map(x=>x.square));
+  for(const item of distinct.values()){
    const p=xy(item.square);if(!p||!colors[item.kind])continue;
-   const el=document.createElement('div');el.dataset.cvMark=item.kind;el.dataset.cvSquare=item.square;const capture=item.kind.startsWith('capture-'),own=item.kind.startsWith('own-');const offset=own?0.9:0;Object.assign(el.style,{position:'absolute',left:(p[0]*12.5+offset)+'%',top:(p[1]*12.5+offset)+'%',width:(12.5-2*offset)+'%',height:(12.5-2*offset)+'%',boxSizing:'border-box',border:(capture?'5px dashed ':'3px solid ')+colors[item.kind],background:own?'transparent':colors[item.kind]+'30',zIndex:own?'1':'0'});layer.append(el);
+   const el=document.createElement('div');el.dataset.cvMark=item.kind;el.dataset.cvSquare=item.square;const capture=item.kind.startsWith('capture-'),own=item.kind.startsWith('own-');const overlap=own&&(squareCounts.has(item.square)||(item.kind==='own-target'&&ownSources.has(item.square)));const offset=overlap?0.6:0;Object.assign(el.style,{position:'absolute',left:(p[0]*12.5+offset)+'%',top:(p[1]*12.5+offset)+'%',width:(12.5-2*offset)+'%',height:(12.5-2*offset)+'%',boxSizing:'border-box',border:(capture?'5px dashed ':'3px solid ')+colors[item.kind],background:own?'transparent':colors[item.kind]+'30',zIndex:own?'1':'0'});layer.append(el);
   }
   const a=message.arrow,from=a&&xy(a.from),to=a&&xy(a.to);
   if(from&&to){

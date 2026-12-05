@@ -42,18 +42,18 @@ function receive(msg){
   }
   lastPlayerStep=previous;lastOpponentStep=opponentStep;
  }else position=null;
- if(!position){$('fen').value=msg.placement+' ';$('engine').textContent='Menunggu FEN lengkap';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';status('Papan terbaca, tetapi riwayat langkah belum dapat diverifikasi. Tempel FEN lengkap jika pemulihan otomatis tidak tersedia.');if(msg.mode==='computer'&&retryCount<4){retryCount++;retryTimer=setTimeout(()=>{retryTimer=null;if(port&&snapshot?.key===msg.key&&!position)try{port.postMessage({type:'retry'});}catch{}},500);}return;}
+ if(!position){$('fen').value=msg.placement+' ';$('engine').textContent='Menunggu FEN lengkap';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';status('Papan terbaca, tetapi riwayat langkah belum dapat diverifikasi. Tempel FEN lengkap jika pemulihan otomatis tidak tersedia.');if(retryCount<6){retryCount++;retryTimer=setTimeout(()=>{retryTimer=null;if(port&&snapshot?.key===msg.key&&!position)try{port.postMessage({type:'retry'});}catch{}},500);}return;}
  $('fen').value=toFen(position);run();
 }
 function paint(){
  if(!port||!snapshot||!position||!boardReady)return;
- const marks=[],team=snapshot.orientation;
- if(settings.threat)for(const a of cvTacThreats(position,team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'source'});for(const i of a.targets)marks.push({square:square(i),kind:'target'});}
+ const marks=[],team=snapshot.orientation,finished=!!gameOutcome(position,legal(position),null);
+ if(!finished&&settings.threat)for(const a of cvTacThreats(position,team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'source'});for(const i of a.targets)marks.push({square:square(i),kind:'target'});}
  // Reverse the defending side to find our own threats, using the same legal exchange criteria.
- if(settings.ownThreat)for(const a of cvTacThreats(position,-team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'own-source'});for(const i of a.targets)marks.push({square:square(i),kind:'own-target'});}
- if(settings.tactics&&tacticalMark){for(const i of tacticalMark.sources)marks.push({square:square(i),kind:'source'});for(const i of tacticalMark.targets)marks.push({square:square(i),kind:'target'});}
- if(settings.gradeOpponent)for(const capture of punishCaptures){marks.push({square:capture.source,kind:'capture-source'});marks.push({square:capture.target,kind:'capture-target'});}
- const recommendation=settings.hint&&hint&&position.t===team?{from:square(hint.move[0]),to:square(hint.move[1]),brilliant:!!hint.brilliant,promotion:hint.move[2]||''}:null;
+ if(!finished&&settings.ownThreat)for(const a of cvTacThreats(position,-team).slice(0,5)){for(const i of a.sources)marks.push({square:square(i),kind:'own-source'});for(const i of a.targets)marks.push({square:square(i),kind:'own-target'});}
+ if(!finished&&settings.tactics&&tacticalMark){for(const i of tacticalMark.sources)marks.push({square:square(i),kind:'source'});for(const i of tacticalMark.targets)marks.push({square:square(i),kind:'target'});}
+ if(!finished&&settings.gradeOpponent)for(const capture of punishCaptures){marks.push({square:capture.source,kind:'capture-source'});marks.push({square:capture.target,kind:'capture-target'});}
+ const recommendation=!finished&&settings.hint&&hint&&position.t===team?{from:square(hint.move[0]),to:square(hint.move[1]),brilliant:!!hint.brilliant,promotion:hint.move[2]||''}:null;
  const arrow=settings.hintArrow?recommendation:null;
  const autoMoveRecommendation=settings.autoMove?recommendation:null;
  const voice=settings.hintVoice&&recommendation?cvDomVoiceMove(position,hint.move,hint.notation):null;
@@ -134,7 +134,7 @@ function run(){
   try{
    $('engine').textContent=worker&&!worker.closed?'Stockfish 19 · Siap':'Memuat Stockfish 19…';
    w=await getEngine();if(id!==serial)return;
-   $('engine').textContent=w.name+' · '+w.resources.threads+' thread · '+w.resources.hash+' MB';
+   $('engine').textContent=w.name+' · '+w.resources.threads+' thread · '+w.resources.hash+' MB'+(w.resources.threads!==w.resources.requested?' · diminta '+w.resources.requested+' (isolasi WASM tidak aktif)':'');
    for(const task of tasks){
     const {step:prev,key,opponent}=task;
     let g=gradeCache.get(key)||cvFastRootGrade(prev,rootCache.get(toFen(prev.before)));
