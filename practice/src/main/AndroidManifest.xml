@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.chessvision.practice.OPEN_BOARD" android:protectionLevel="signature"/>
+    <application android:label="Chess Vision Practice Board" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false">
+        <activity android:name=".PracticeActivity" android:exported="true" android:permission="com.chessvision.practice.OPEN_BOARD" android:configChanges="orientation|screenSize">
+            <intent-filter><action android:name="com.chessvision.practice.OPEN"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+        </activity>
+        <activity android:name=".LauncherActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+    </application>
+</manifest>
