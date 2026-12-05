@@ -101,7 +101,10 @@ function cvDomReplay(tokens,target){
     if(++work>60000)return null;
     // SAN preserves capture, origin disambiguation, promotion and castling.
     const s=cvDomSanToken(san(p,m));
-    if(s!==token&&(!unknown||s.replace(/^[KQRBN]/,'')!==token))continue;
+    // Figurine notation may omit the origin file for pawn captures (xc3).
+    // Resolve only through legal pawn captures, then require a unique board match.
+    const compactPawn=/^x[a-h][1-8](?:=[QRBN])?$/.test(token)&&/^[a-h]x/.test(s)&&s.slice(1)===token;
+    if(s!==token&&!compactPawn&&(!unknown||s.replace(/^[KQRBN]/,'')!==token))continue;
     const position=apply(p,m);
     next.push({position,steps:[...st.steps,{before:p,move:m,position}]});
     if(next.length>64)return null;

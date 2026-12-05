@@ -342,7 +342,8 @@
    rows.set(i,{token:t,node});
   }
   const ordered=[...rows.entries()].sort((a,b)=>a[0]-b[0]);
-  return ordered.every(([n],i)=>n===i)?ordered.map(([,v])=>v):null;
+  const first=ordered[0]?.[0];
+  return (first===0||first===1)&&ordered.every(([n],i)=>n===first+i)?ordered.map(([,v])=>v):null;
  }
  function chessHistoryToken(node){
   const main=node.querySelector('.node-highlight-content')||node;
@@ -411,7 +412,7 @@
    if(!cvWorldPracticeUi())return [];
    for(const root of deepQueryAll('[data-component="GameNotationTable"],[data-component="GameNotationHorizontal"],[data-component="GameNotationVertical"],[data-component="GameNotation"]')){
     if(!root.getClientRects().length)continue;
-    const nodes=Array.from(root.querySelectorAll('button[id^="move_"]')).filter(n=>n.querySelector('[data-component="GameNotationMoveNotation"]'));
+    const nodes=Array.from(root.querySelectorAll('[id^="move_"]')).filter(n=>n.querySelector('[data-component="GameNotationMoveNotation"]')&&!n.querySelector('[id^="move_"]'));
     const rows=indexedHistory(nodes,n=>Number(/^move_(\d+)_/.exec(n.id)?.[1]??NaN),worldHistoryToken);
     if(!rows)continue;
     const selected=rows.findIndex(x=>x.node.getAttribute('aria-current')==='true'||x.node.getAttribute('aria-pressed')==='true'||/(?:active|selected|current)/i.test(x.node.className));
