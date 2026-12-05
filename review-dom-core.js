@@ -60,24 +60,34 @@ function cvDomTransition(previous,placement){
  return {before:previous,move:moves[0],position:apply(previous,moves[0])};
 }
 
-// A fast computer response can occur between two stable DOM snapshots.
-// Accept only a unique legal continuation, including full FEN metadata.
+// Recover missed snapshots only through legal continuations. Search at most
+// three plies, with a fixed work budget; ambiguous or unfinished searches fail closed.
 function cvDomAdvance(previous,target,allowTwo){
  if(!previous)return null;
  const direct=cvDomTransition(previous,target);
  if(direct)return {...direct,steps:[direct]};
  if(!allowTwo)return null;
- let result=null;
- for(const a of legal(previous)){
-  const middle=apply(previous,a);
-  for(const b of legal(middle)){
-   const final=apply(middle,b);
-   if(toFen(final).split(' ')[0]!==target)continue;
-   if(result)return null;
-   result={before:middle,move:b,position:final,steps:[{before:previous,move:a,position:middle},{before:middle,move:b,position:final}]};
+ let work=0;
+ for(const depth of [2,3]){
+  let found=null,ambiguous=false,exhausted=false;
+  function visit(p,steps,remaining){
+   if(ambiguous||exhausted)return;
+   for(const m of legal(p)){
+    if(++work>60000){exhausted=true;return;}
+    const position=apply(p,m),step={before:p,move:m,position};
+    if(remaining===1){
+     if(toFen(position).split(' ')[0]!==target)continue;
+     if(found){ambiguous=true;return;}
+     found={...step,steps:[...steps,step]};
+    }else visit(position,[...steps,step],remaining-1);
+    if(ambiguous||exhausted)return;
+   }
   }
+  visit(previous,[],depth);
+  if(ambiguous||exhausted)return null;
+  if(found)return found;
  }
- return result;
+ return null;
 }
 
 // Restore exact metadata from a complete legal SAN sequence, never from placement alone.
@@ -107,9 +117,9 @@ function cvDomHistoryTokenValid(raw){
 }
 // A tilde denotes a move with an unlabelled figurine or a potentially ambiguous promotion.
 // Never invent its piece: search legal matches with a strict branching budget.
-function cvDomReplay(tokens,target){
+function cvDomReplay(tokens,target,start=null,budget=null){
  if(!Array.isArray(tokens)||!tokens.length||tokens.length>600)return null;
- let states=[{position:parseFen(BASE_FEN),steps:[]}],work=0;
+ let states=[{position:start||parseFen(BASE_FEN),steps:[]}],work=0;
  for(const raw of tokens){
   if(typeof raw!=='string')return null;
   const unknown=raw.startsWith('~'),token=cvDomSanToken(unknown?raw.slice(1):raw);
@@ -118,7 +128,7 @@ function cvDomReplay(tokens,target){
   for(const st of states){
    const p=st.position;
    for(const m of legal(p)){
-    if(++work>60000)return null;
+    if(++work>60000||(budget&&--budget.remaining<0))return null;
     // SAN preserves capture, origin disambiguation, promotion and castling.
     const s=cvDomSanToken(san(p,m));
     // Figurine notation may omit the origin file for pawn captures (xc3).
@@ -144,6 +154,35 @@ function cvDomReplay(tokens,target){
  const matches=states.filter(st=>toFen(st.position).split(' ')[0]===target);
  return matches.length===1?matches[0]:null;
 }
+// A verified checkpoint can bridge missing earlier history. Replay candidate
+// suffixes from that exact FEN, not from an invented board or move counter.
+function cvDomResumeHistory(previous,target,histories){
+ if(!previous||!Array.isArray(histories))return null;
+ const budget={remaining:60000},seen=new Set();
+ let found=null;
+ for(const tokens of histories.slice(0,8)){
+  if(!Array.isArray(tokens)||!tokens.length||tokens.length>600)continue;
+  // The absolute ply index covers long complete lists with a damaged prefix.
+  // Short trailing windows cover lists truncated by the website.
+  const ply=(previous.full-1)*2+(previous.t===-1?1:0);
+  const starts=new Set();
+  if(ply>=0&&ply<tokens.length)starts.add(ply);
+  for(let n=1;n<=Math.min(24,tokens.length);n++)starts.add(tokens.length-n);
+  for(const start of starts){
+   const tail=tokens.slice(start);
+   if(!tail.every(cvDomHistoryTokenValid))continue;
+   const key=tail.join(' ');
+   if(seen.has(key))continue;
+   seen.add(key);
+   const replay=cvDomReplay(tail,target,previous,budget);
+   if(budget.remaining<0)return null;
+   if(!replay)continue;
+   if(found&&(toFen(found.position)!==toFen(replay.position)||found.steps.map(x=>uc(x.move)).join(' ')!==replay.steps.map(x=>uc(x.move)).join(' ')))return null;
+   found=replay;
+  }
+ }
+ return found;
+}
 function cvDomRecover(previous,target,mode,histories){
  if(Array.isArray(histories)){
   let found=null;
@@ -155,6 +194,10 @@ function cvDomRecover(previous,target,mode,histories){
   if(found)return found;
  }
  if(previous&&toFen(previous).split(' ')[0]===target)return {position:previous,steps:[]};
+ if(previous){
+  const resumed=cvDomResumeHistory(previous,target,histories);
+  if(resumed)return resumed;
+ }
  if(target===BASE_FEN.split(' ')[0])return {position:parseFen(BASE_FEN),steps:[]};
  return cvDomAdvance(previous||parseFen(BASE_FEN),target,mode==='computer');
 }

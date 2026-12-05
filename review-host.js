@@ -26,7 +26,7 @@ function validFen(fen){
 $('confirm').onclick=()=>{try{if(!port||!snapshot||!boardReady)throw Error('Hubungkan papan terlebih dahulu.');if(!$('fen').value.trim())throw Error('FEN masih kosong.');position=validFen($('fen').value);lastVerified=position;previous=null;lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';gradeMark=null;gradeText='';run();}catch(e){status(e.message);}};
 function receive(msg){
  const old=snapshot,wasReady=boardReady;if(old?.key!==msg.key)resetHintLock();if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;if(old?.key!==msg.key)retryCount=0;snapshot=msg;boardReady=true;$('confirm').disabled=false;
- if(old&&old.key===msg.key&&position){if(!wasReady)run();return;}
+ if(old&&old.key===msg.key&&position&&JSON.stringify(old.histories||[])===JSON.stringify(msg.histories||[])){if(!wasReady)run();return;}
  cancel();clear();gradeText='';gradeMark=null;opponentText='';opponentMark=null;opponentStep=null;previous=null;
  const t=cvDomRecover(lastVerified,msg.placement,msg.mode,msg.histories);
  if(t){
@@ -187,7 +187,7 @@ function applySettings(next){
  for(const k of ['autoMove','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
  Object.assign(settings,cvShortcutSettings({...settings,...next}));if(['detail','coordinates'].includes(next.voiceFormat))settings.voiceFormat=next.voiceFormat;
  if(typeof next.voiceName==='string'&&next.voiceName.length<=256&&(next.voiceName==='auto-id'||(/^google\b/i.test(next.voiceName)&&!/\b(?:male|pria|english)\b/i.test(next.voiceName))))settings.voiceName=next.voiceName;
- for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,12,15,20,25,30,35,40,50]],['seconds',[2,5,10,20,40,60,120]]])if(a.includes(next[k]))settings[k]=next[k];
+ for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['hash',[32,64,128,256,512,1024]],['depth',[8,10,12,15,20,25,30,35,40,50]],['seconds',[1,2,5,10,20,40,60,120]]])if(a.includes(next[k]))settings[k]=next[k];
 }
 function state(){return {ok:true,tabId,boundTabId,boundUrl,sessionToken,ready:boardReady,settings:{...settings},fen:$('fen').value,status:$('status').textContent,engine:$('engine').textContent,suggestion:$('suggestion').textContent,lastGrade:$('lastGrade').textContent,opponentGrade:$('opponentGrade').textContent,patterns:patternItems.map(x=>x.title+' · '+x.detail)};}
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
