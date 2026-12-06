@@ -1,27 +1,54 @@
 'use strict';
 importScripts('review-dom-core.js');
 const page=n=>chrome.runtime.getURL(n);
-chrome.action.onClicked.addListener(tab=>{if(tab.id!=null)chrome.sidePanel.open({tabId:tab.id}).catch(console.error);});
+// Mobile uses the action popup; the same panel is also available in extension options.
 let creating=null,recoveringHost=null,activeSession=null;
 function isDeadReceiverError(err){
  const m=String(err||'').toLowerCase();
  return m.includes('receiving end does not exist')||m.includes('message port closed')||m.includes('could not establish connection');
 }
-async function hasHost(){
- return (await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[page('review-host.html')]})).length>0;
+let mobileHostTabId=null;
+async function offscreenExists(){
+ try{
+  if(typeof chrome.offscreen?.hasDocument==='function')return await chrome.offscreen.hasDocument();
+  if(typeof chrome.runtime.getContexts==='function')return (await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[page('review-host.html')]})).length>0;
+ }catch{}
+ return false;
 }
-async function closeLegacyHostTabs(){
- const tabs=await chrome.tabs.query({url:page('review-host.html')}).catch(()=>[]);
- await Promise.all(tabs.filter(t=>t.id!=null).map(t=>chrome.tabs.remove(t.id).catch(()=>{})));
+async function hostTabs(){
+ const tabs=await chrome.tabs.query({}).catch(()=>[]);
+ return tabs.filter(t=>t.id!=null&&(t.url===page('review-host.html')||t.pendingUrl===page('review-host.html')));
 }
-chrome.runtime.onInstalled.addListener(()=>{closeLegacyHostTabs().catch(console.error);});
-chrome.runtime.onStartup.addListener(()=>{closeLegacyHostTabs().catch(console.error);});
+async function hasHost(){return await offscreenExists()||(await hostTabs()).length>0;}
+async function closeHost(){
+ if(await offscreenExists())await chrome.offscreen.closeDocument().catch(()=>{});
+ const tabs=await hostTabs();
+ await Promise.all(tabs.map(t=>chrome.tabs.remove(t.id).catch(()=>{})));
+ mobileHostTabId=null;
+}
 async function ensureHost(){
  if(creating)return creating;
  creating=(async()=>{
-  await closeLegacyHostTabs();
-  if(await hasHost())return;
-  await chrome.offscreen.createDocument({url:'review-host.html',reasons:['WORKERS'],justification:'Run the Stockfish worker independently of the side panel without creating a browser tab.'});
+  if(await offscreenExists())return;
+  const existing=await hostTabs();
+  if(existing.length){mobileHostTabId=existing[0].id;return;}
+  if(typeof chrome.offscreen?.createDocument==='function'){
+   try{
+    await chrome.offscreen.createDocument({url:'review-host.html',reasons:['WORKERS'],justification:'Run the Stockfish worker independently of the mobile controller.'});
+    return;
+   }catch(e){console.warn('Offscreen host unavailable, using background extension tab',e);}
+  }
+  const tab=await chrome.tabs.create({url:page('review-host.html'),active:false});
+  mobileHostTabId=tab.id;
+  // Wait for the host's message listener before accepting the first request.
+  for(let attempt=0;attempt<20;attempt++){
+   const state=await hostRaw('state',{},750);
+   if(state?.ok)return;
+   await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  if(mobileHostTabId!=null)await chrome.tabs.remove(mobileHostTabId).catch(()=>{});
+  mobileHostTabId=null;
+  throw Error('Host Stockfish tidak siap. Periksa dukungan extension dan tab background Kribo.');
  })().finally(()=>{creating=null;});
  return creating;
 }
@@ -56,7 +83,7 @@ async function recoverHost(){
  recoveringHost=(async()=>{
   try{
    if(creating)await creating;
-   if(await hasHost())await chrome.offscreen.closeDocument();
+   if(await hasHost())await closeHost();
    await ensureHost();
    if(activeSession){
     await hostRaw('start',{tabId:activeSession.tabId,url:activeSession.url,settings:activeSession.settings,sessionToken:activeSession.sessionToken},3500);
@@ -295,6 +322,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     const tab=await activeTab();
     return sessionAction(()=>connect(tab,msg.settings));
    }
+   if(msg.action==='state'&&!activeSession&&!await hasHost())return {ok:true,tabId:null,ready:false,status:'Belum terhubung',engine:'Belum terhubung'};
    await ensureHost();
    if(msg.action==='state')return host('state');
    if(msg.action==='local-auto'){
@@ -452,11 +480,13 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
  })().then(reply,e=>reply({error:e.message||String(e)}));return true;
 });
 chrome.tabs.onRemoved.addListener(id=>{
+ if(id===mobileHostTabId){mobileHostTabId=null;return;}
  if(voiceTab===id)stopVoice();
  if(activeSession?.tabId===id)activeSession=null;
  host('ended',{tabId:id});
 });
 chrome.tabs.onUpdated.addListener((id,change,tab)=>{
+ if(id===mobileHostTabId||tab?.url===page('review-host.html')||tab?.pendingUrl===page('review-host.html'))return;
  if(change.status==='loading'||change.url){
   if(voiceTab===id)stopVoice();
   if(activeSession?.tabId===id&&change.url&&change.url!==activeSession.url)activeSession=null;

@@ -1,0 +1,41 @@
+name: Mobile extension package
+on:
+  push:
+    branches: [mobile]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate manifest, scripts and assets
+        run: |
+          set -euo pipefail
+          for file in *.js; do node --check "$file"; done
+          python3 - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path('.')
+          m = json.loads((root / 'manifest.json').read_text())
+          assert m['manifest_version'] == 3
+          assert m['action']['default_popup'] == 'review-panel.html'
+          assert 'sidePanel' not in m['permissions']
+          paths = [m['action']['default_popup'], m['background']['service_worker'], m['options_ui']['page']]
+          for script in m['content_scripts']:
+              paths.extend(script['js'])
+          for page in ['review-panel.html', 'review-host.html', 'studio.html']:
+              paths.extend(re.findall(r'(?:src|href)="([^":]+\.(?:js|css))"', (root / page).read_text()))
+          assert all((root / p).is_file() for p in paths), paths
+          assert (root / 'vendor/stockfish-19-single.js').is_file()
+          assert any((root / 'vendor').glob('*.wasm'))
+          PY
+      - name: Create extension ZIP
+        run: git archive --format=zip --output=chess-vision-mobile.zip HEAD -- . ':(exclude).github'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chess-vision-mobile
+          path: chess-vision-mobile.zip
+          retention-days: 14

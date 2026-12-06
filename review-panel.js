@@ -1,8 +1,8 @@
 'use strict';
-const $=id=>document.getElementById(id),maxThreads=Math.max(1,Math.min(32,navigator.hardwareConcurrency||4));
+const $=id=>document.getElementById(id),maxThreads=Math.max(1,Math.min(4,navigator.hardwareConcurrency||2));
 const delayChoices=[0,1,2,3,5,8,10,15];
 const thresholdChoices=[10,15,20,30,45,60];
-const settings={strengthMode:'maximum',elo:2000,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:maxThreads,hash:512,depth:40,seconds:60,autoMove:false,autoMoveMaxDelay:5,dynamicTimer:true,dynamicThreshold:30};
+const settings={strengthMode:'maximum',elo:2000,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:Math.min(2,maxThreads),hash:64,depth:20,seconds:5,autoMove:false,autoMoveMaxDelay:5,dynamicTimer:true,dynamicThreshold:30};
 const choices={threads:Array.from({length:maxThreads},(_,i)=>i+1),hash:[32,64,128,256,512,1024],depth:[8,12,15,20,25,30,35,40,50],seconds:[2,5,10,20,40,60,120]};
 try{const s=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of Object.keys(settings))if(typeof settings[k]==='boolean'?typeof s[k]==='boolean':k==='voiceName'?typeof s[k]==='string'&&/^google\b/i.test(s[k])&&!/\b(?:male|pria|english)\b/i.test(s[k])&&s[k].length<=256:k==='strengthMode'?['maximum','elo'].includes(s[k]):k==='elo'?cvValidElo(s[k]):k==='voiceFormat'?['detail','coordinates'].includes(s[k]):k==='hintMode'?['realtime','adaptive','final'].includes(s[k]):k==='autoMoveMaxDelay'?delayChoices.includes(Number(s[k])):k==='dynamicThreshold'?thresholdChoices.includes(Number(s[k])):choices[k]?.includes(s[k]))settings[k]=(k==='autoMoveMaxDelay'||k==='dynamicThreshold')?Number(s[k]):s[k];Object.assign(settings,cvShortcutSettings(s));}catch{}
 const send=(action,data={})=>chrome.runtime.sendMessage({target:'cv-bg',action,...data});
@@ -104,7 +104,7 @@ let editingFen=false,busy=false,patternKey='',localError='';
 $('fen').oninput=()=>editingFen=true;
 async function refresh(){
  if(busy)return;
- try{const s=await send('state');if(!s?.ok)return;
+ try{const s=await send('state');if(!s?.ok){$('status').textContent=s?.error||'Host belum siap.';return;}
  $('disconnect').disabled=s.tabId==null;$('attach').disabled=s.tabId!=null;$('confirm').disabled=!s.ready;
  if(s.tabId!=null)localError='';
  if(!localError)$('status').textContent=s.status||'Belum terhubung';
@@ -183,7 +183,7 @@ async function changeLocalAuto(){
  }
 }
 $('localAutoMove').onchange=changeLocalAuto;
-setInterval(refreshLocalAuto,600);refreshLocalAuto();
+setInterval(()=>{if(!document.hidden)refreshLocalAuto();},1500);refreshLocalAuto();
 let captureKey=null,captureModifier=null;
 function renderShortcutButtons(){for(const k of Object.keys(CV_SHORTCUT_DEFAULTS))$(k).textContent=cvShortcutLabel(settings[k]);}
 function endCapture(){captureKey=null;captureModifier=null;$('captureArea').hidden=true;}
@@ -233,4 +233,4 @@ async function refreshVoices(){
 }
 $('refreshVoices').onclick=refreshVoices;
 $('settingsPanel').addEventListener('toggle',()=>{if($('settingsPanel').open)refreshVoices();});
-setInterval(refresh,600);refresh();
+setInterval(()=>{if(!document.hidden)refresh();},1500);refresh();
