@@ -26,7 +26,7 @@ function validFen(fen){
 $('confirm').onclick=()=>{try{if(!port||!snapshot||!boardReady)throw Error('Hubungkan papan terlebih dahulu.');if(!$('fen').value.trim())throw Error('FEN masih kosong.');position=validFen($('fen').value);lastVerified=position;previous=null;lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';gradeMark=null;gradeText='';run();}catch(e){status(e.message);}};
 function receive(msg,timingChanged=false){
  const old=snapshot,wasReady=boardReady;if(old?.key!==msg.key)resetHintLock();if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;if(old?.key!==msg.key)retryCount=0;snapshot=msg;boardReady=true;$('confirm').disabled=false;
- if(old&&old.key===msg.key&&position&&JSON.stringify(old.histories||[])===JSON.stringify(msg.histories||[])){if(!wasReady||timingChanged||old.moveDeadline!==msg.moveDeadline)run();return;}
+ if(old&&old.key===msg.key&&position&&JSON.stringify(old.histories||[])===JSON.stringify(msg.histories||[])){if(!wasReady||timingChanged||old.moveDeadline!==msg.moveDeadline)run();else if(msg.refreshRecommendation&&cvMobileHudRoute(boundUrl)){if(hint)paint();else if(!phase)run();}return;}
  cancel();clear();gradeText='';gradeMark=null;opponentText='';opponentMark=null;opponentStep=null;previous=null;
  const t=cvDomRecover(lastVerified,msg.placement,msg.mode,msg.histories);
  if(t){
@@ -177,7 +177,7 @@ function run(){
     const r=limited?await w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?150:settings.seconds*1000,targetElo,{instant,fast:timed,current,deadline:searchOptions.deadline}):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,searchOptions),null,null):timed?cvWebComparable(await w.search(fen,settings.depth,settings.seconds*1000,2,undefined,progress,remember,8,searchOptions),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
     if(!current())return;
     publish(r,true);
-    if(!hint)$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';
+    if(!hint){$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';if(settings.autoMove&&cvMobileHudRoute(boundUrl))port?.postMessage({type:'practice-status',key:snapshot.key,text:'Stockfish belum memberi langkah legal. Periksa pengaturan engine.'});}
    }
    for(const task of tasks){
     if(instant||(timed&&searchHint)||settings.seconds<=1||id!==serial)break;
@@ -191,7 +191,7 @@ function run(){
      if(id===serial&&g?.depth)displayGrade(prev,gradeCache.get(key),opponent);
     }
    }
-  }catch(e){if(id===serial)$('engine').textContent='Analisis gagal: '+e.message;if(worker===w||!w){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';}}
+  }catch(e){if(id===serial){$('engine').textContent='Analisis gagal: '+e.message;if(settings.autoMove&&cvMobileHudRoute(boundUrl)&&snapshot)try{port?.postMessage({type:'practice-status',key:snapshot.key,text:'Stockfish gagal: '+e.message});}catch{}}if(worker===w||!w){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';}}
   finally{if(worker===w||!worker)phase='';}
  });
 }

@@ -32,6 +32,8 @@ jobs:
           assert (root / 'vendor/stockfish-19-single.js').is_file()
           assert any((root / 'vendor').glob('*.wasm'))
           PY
+      - name: Test mobile practice synchronization
+        run: node tests/mobile-practice-sync.cjs
       - name: Create extension ZIP
         run: git archive --format=zip --output=chess-vision-mobile.zip HEAD -- . ':(exclude).github'
       - name: Verify ZIP integrity and publish source download link

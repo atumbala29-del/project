@@ -2,7 +2,7 @@
 (()=>{
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
- let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',stableSince=0,moveTiming=null,lastMoveDeadline=null,committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,pendingAutoDeadline=null,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
+ let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',stableSince=0,moveTiming=null,lastMoveDeadline=null,committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',lastConfirmedAutoMoveKey='',deferredRecommendationKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,pendingAutoDeadline=null,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
  const safeSend=msg=>{
   if(!chrome.runtime?.id)return Promise.reject(new Error('invalidated'));
   try{return chrome.runtime.sendMessage(msg);}catch(e){return Promise.reject(e);}
@@ -225,14 +225,14 @@
   job.timer=setTimeout(()=>{
    job.timer=null;
    if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
-   try{fn();}catch{finishAutoMove(job,true);}
+   try{fn();}catch{autoMoveIssue='Eksekusi input gagal. Periksa posisi papan.';finishAutoMove(job,true);}
   },ms);
  }
- function finishAfterPosition(job,deadline=Date.now()+1000){
+ function finishAfterPosition(job,deadline=Date.now()+(hudEligible()?3000:1000)){
   if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
   const cur=boardSnapshot();
-  if(cur&&cur.key!==job.key){autoMoveIssue='';finishAutoMove(job);return;}
-  if(Date.now()>=deadline){autoMoveIssue='Input tidak mengubah papan. Nonaktifkan lalu aktifkan Auto Move untuk mencoba ulang.';finishAutoMove(job);return;}
+  if(cur&&cur.key!==job.key){lastConfirmedAutoMoveKey=job.key;autoMoveIssue='';finishAutoMove(job);return;}
+  if(Date.now()>=deadline){autoMoveIssue=hudEligible()?'Langkah belum terkonfirmasi. Periksa papan; input tidak dikirim ulang.':'Input tidak mengubah papan. Nonaktifkan lalu aktifkan Auto Move untuk mencoba ulang.';finishAutoMove(job);return;}
   moveLater(job,60,()=>finishAfterPosition(job,deadline));
  }
  // Restore the promotion-menu input sequence without repeating the board drag.
@@ -252,7 +252,7 @@
  }
  function resolvePromotionOnce(job,moveColor,toX,toY,deadline=Date.now()+2500){
   if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
-  if(promotionCompleted(job,moveColor)){autoMoveIssue='';finishAutoMove(job);return;}
+  if(promotionCompleted(job,moveColor)){lastConfirmedAutoMoveKey=job.key;autoMoveIssue='';finishAutoMove(job);return;}
   if(!job.promotionSelected){
    const target=findPromotionElement(moveColor,toX,toY);
    if(target){
@@ -260,7 +260,7 @@
     clickPromotionTarget(target,job,moveColor);
    }
   }
-  if(promotionCompleted(job,moveColor)){autoMoveIssue='';finishAutoMove(job);return;}
+  if(promotionCompleted(job,moveColor)){lastConfirmedAutoMoveKey=job.key;autoMoveIssue='';finishAutoMove(job);return;}
   if(Date.now()>=deadline){autoMoveIssue='Promosi otomatis ke ratu belum terkonfirmasi.';finishAutoMove(job);return;}
   moveLater(job,60,()=>resolvePromotionOnce(job,moveColor,toX,toY,deadline));
  }
@@ -333,6 +333,7 @@
  }
  function scheduleAutoMove(snap,arrow,key){
   if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||!arrow?.from||!arrow?.to||lastAutoMoveKey===key)return;
+  if(hudEligible()&&held!==null){deferredRecommendationKey=key;autoMoveIssue='Menunggu papan stabil.';return;}
   const tier=autoMoveClockTier(),instant=tier==='critical',deadline=updateMoveTiming(key,tier);
   if(autoMoveTimer!==null&&pendingAutoKey===key&&pendingAutoDeadline===deadline&&(!instant||pendingAutoInstant)){pendingAutoArrow=arrow;return;}
   clearPendingAutoMove();
@@ -341,9 +342,10 @@
   autoMoveTimer=setTimeout(()=>{
    const moveArrow=pendingAutoArrow;
    clearPendingAutoMove();
-   if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||held!==null||generation!==eventGeneration||token!==sessionToken||location.href!==boundUrl||lastAutoMoveKey===key||!moveArrow)return;
+   if(!connection||!autoMove.enabled||trustedMoving||autoMoveJob||generation!==eventGeneration||token!==sessionToken||location.href!==boundUrl||lastAutoMoveKey===key||!moveArrow)return;
+   if(held!==null){if(hudEligible()){deferredRecommendationKey=key;autoMoveIssue='Menunggu papan stabil.';}return;}
    const cur=boardSnapshot();
-   if(!cur||!cur.board.isConnected||cur.key!==key)return;
+   if(!cur||!cur.board.isConnected||cur.key!==key){if(hudEligible()&&!cur){deferredRecommendationKey=key;autoMoveIssue='Menunggu papan stabil.';}return;}
    const piece=pieceAtSquare(cur.placement,moveArrow.from);
    if(!piece)return;
    const moveColor=piece===piece.toUpperCase()?'w':'b';
@@ -352,7 +354,7 @@
    const fromCoord=xy(moveArrow.from),toCoord=xy(moveArrow.to);
    if(!fromCoord||!toCoord)return;
    const isPromotion=(piece==='P'&&moveArrow.to[1]==='8')||(piece==='p'&&moveArrow.to[1]==='1');
-   lastAutoMoveKey=key;autoMoveIssue='';
+   lastAutoMoveKey=key;deferredRecommendationKey='';autoMoveIssue='';
    const job={key,from:moveArrow.from,to:moveArrow.to,piece,generation,token,timer:null,release:null};
    autoMoveJob=job;trustedMoving=true;
    try{executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor);}catch{autoMoveIssue='Input Auto Move gagal dijalankan.';finishAutoMove(job,true);}
@@ -598,7 +600,7 @@
   eventGeneration++;sessionToken='';trustedMoving=false;
   clearPaintWatchdog();
   stopKeepAlivePort();
-  lastAutoMoveKey='';autoMoveIssue='';
+  lastAutoMoveKey='';lastConfirmedAutoMoveKey='';deferredRecommendationKey='';autoMoveIssue='';
   clear();stopFallbackSpeech();
   if(timer!==null)clearInterval(timer);
   timer=null;connection=false;stable=last=lastHistoryKey=lastClockTier='';stableSince=0;moveTiming=null;lastMoveDeadline=null;count=0;committed=null;held=null;invalidSince=0;retry=false;sessionUrl='';voiceBusy=false;repeatArmed=false;keyArmed=mouseArmed=null;
@@ -634,17 +636,19 @@
   // Shorten an existing timer, including an in-place transition to Instant.
   if(autoMoveTimer!==null&&pendingAutoKey===snap.key&&pendingAutoArrow&&(pendingAutoDeadline!==moveDeadline||(clockTier==='critical'&&!pendingAutoInstant)))scheduleAutoMove(snap,pendingAutoArrow,pendingAutoKey);
   // Notify the host even if the board hasn't changed when a clock tier changes.
-  if(last===snap.key&&lastHistoryKey===histKey&&lastClockTier===clockTier&&lastMoveDeadline===moveDeadline&&!retry)return;
+  const refreshRecommendation=hudEligible()&&autoMove.enabled&&deferredRecommendationKey===snap.key&&lastAutoMoveKey!==snap.key;
+  if(deferredRecommendationKey)deferredRecommendationKey='';
+  if(last===snap.key&&lastHistoryKey===histKey&&lastClockTier===clockTier&&lastMoveDeadline===moveDeadline&&!retry&&!refreshRecommendation)return;
   retry=false;
-  if(last!==snap.key){clear();clearPendingAutoMove();if(lastAutoMoveKey!==snap.key){lastAutoMoveKey='';autoMoveIssue='';}}
+  if(last!==snap.key){clear();clearPendingAutoMove();if(lastAutoMoveKey!==snap.key){lastAutoMoveKey='';lastConfirmedAutoMoveKey='';autoMoveIssue='';}}
   last=snap.key;lastHistoryKey=histKey;lastClockTier=clockTier;lastMoveDeadline=moveDeadline;committed=snap;
-  emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds,moveDeadline});
+  emit({type:'position',placement:snap.placement,orientation:snap.orientation,key:snap.key,mode:snap.mode,histories:currentHistories,clockSeconds,moveDeadline,refreshRecommendation});
  }
  function mark(message){
   clearPaintWatchdog();
   if(sessionUrl&&cvWorldGameRoute(sessionUrl)&&(location.href!==sessionUrl||!cvWorldPracticeUi())){emit({type:'practice-ended'});stop();return;}
   const snap=held!==null?committed:boardSnapshot();
-  if(!snap||!snap.board.isConnected||snap.key!==message.key)return;
+  if(!snap||!snap.board.isConnected||snap.key!==message.key){if(hudEligible()&&autoMove.enabled&&message.autoMoveRecommendation&&!snap&&message.key===last&&lastAutoMoveKey!==message.key){deferredRecommendationKey=message.key;autoMoveIssue='Menunggu papan stabil.';}return;}
   clear();
   const layer=document.createElement('div');
   layer.setAttribute('data-cv-review-overlay','');Object.assign(layer.style,{position:'absolute',inset:'0',zIndex:'5',pointerEvents:'none'});
@@ -691,8 +695,8 @@
     const nextThr=Number.isFinite(Number(msg.dynamicThreshold))?Math.max(5,Number(msg.dynamicThreshold)):autoMove.dynamicThreshold;
     const wasEnabled=autoMove.enabled;
     autoMove={enabled:!!msg.enabled,maxDelay:nextMax,dynamicTimer:nextDyn,dynamicThreshold:nextThr};
-    if(!autoMove.enabled){cancelAutoMove();moveTiming=null;}
-    else if(!wasEnabled){moveTiming=null;stableSince=Date.now();clearPendingAutoMove();if(autoMoveIssue){lastAutoMoveKey='';autoMoveIssue='';}}
+    if(!autoMove.enabled){cancelAutoMove();moveTiming=null;deferredRecommendationKey='';}
+    else if(!wasEnabled){moveTiming=null;stableSince=Date.now();clearPendingAutoMove();if(autoMoveIssue&&(!hudEligible()||!lastAutoMoveKey)){lastAutoMoveKey='';autoMoveIssue='';}}
     
     if(autoMove.enabled&&connection&&last&&!trustedMoving&&!autoMoveJob){retry=true;tick();}
    }
@@ -739,6 +743,7 @@
    if(m?.type==='marks'){reply({ok:true,painted:mark(m)===true});return;}
    if(m?.type==='clear'){clearPaintWatchdog();clear();}
    if(m?.type==='retry'){retry=true;tick();}
+   if(m?.type==='practice-status'&&hudEligible()&&m.key===last&&autoMove.enabled&&!autoMoveJob&&lastAutoMoveKey!==last){autoMoveIssue=String(m.text||'').slice(0,180);}
   }
   reply({ok:true});
  });
@@ -807,7 +812,7 @@
  const hudEligible=()=>cvMobileHudRoute(location.href)&&cvCandidateUrl(location.href)&&(!cvWorldGameRoute(location.href)||cvWorldPracticeUi());
  globalThis.cvMountMobileHud?.({
   eligible:hudEligible,
-  state:()=>({connected:connection&&boundUrl===location.href,automatic:autoMove.enabled}),
+  state:()=>({connected:connection&&boundUrl===location.href,automatic:autoMove.enabled,issue:autoMove.enabled?autoMoveIssue:'',phase:!autoMove.enabled?'':autoMoveJob?'Menunggu konfirmasi langkah':autoMoveTimer!==null?'Menunggu jadwal langkah':''}),
   action:kind=>safeSend({target:'cv-bg',action:'hud-control',kind,enabled:kind==='connect'?!connection:!autoMove.enabled})
  });
  window.addEventListener('pagehide',stop);
