@@ -6,3 +6,15 @@ assert.equal(sha,'9e1db66cae372e8b8aa9a0ab5c0e3503d4afe26c','URL core must match
 for(const p of ['background.js','review-dom-bridge.js','review-host.js'])assert(!fs.readFileSync(p,'utf8').includes('cvMobileHudRoute('),'No separate mobile URL filter: '+p);
 assert(fs.readFileSync('review-dom-bridge.js','utf8').includes('const hudEligible=()=>cvCandidateUrl(location.href)'));
 console.log('Mobile URL parity verified against main');
+
+const bg=fs.readFileSync('background.js','utf8');
+const start=bg.indexOf("if(fromBoard&&msg.action==='hud-control'"),end=bg.indexOf("if(fromBoard&&msg.action==='watchdog-recover'",start);
+assert(start>=0&&end>start);
+const hud=bg.slice(start,end);
+assert(hud.includes('chrome.tabs.get(sender.tab.id)'));
+assert(hud.includes("cvCandidateUrl(tab.url||'')"));
+assert(!hud.includes('cvActivePracticeTab('));
+assert(!hud.includes('sender.url'));
+assert(!hud.includes("board(tab.id,'probe')"));
+assert(hud.includes('sender.id!==chrome.runtime.id'));
+console.log('Mobile controller uses main tab eligibility without additional URL or active-tab filters');

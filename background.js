@@ -390,12 +390,12 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   }
   if(fromBoard&&msg.action==='hud-control'&&sender.frameId===0){
    return sessionAction(async()=>{
-    const tab=await cvActivePracticeTab(sender.tab.id);
-    if(!tab||tab.url!==sender.url||!cvCandidateUrl(tab.url)||!['connect','auto'].includes(msg.kind)||typeof msg.enabled!=='boolean')return {ok:false,error:'Kontrol hanya tersedia di halaman catur aktif yang didukung.'};
-    if(cvWorldGameRoute(tab.url)){
-     const probe=await board(tab.id,'probe');
-     if(!probe?.ok)return {ok:false,error:probe?.error||'Mode latihan belum terverifikasi.'};
-    }
+    if(sender.id!==chrome.runtime.id||!['connect','auto'].includes(msg.kind)||typeof msg.enabled!=='boolean')return {ok:false,error:'Permintaan kontrol tidak valid.'};
+    // Use the same tab lookup and URL predicate as the main extension panel.
+    // Android's active flag and MessageSender.url may lag behind SPA navigation.
+    const tab=await chrome.tabs.get(sender.tab.id).catch(()=>null);
+    if(!tab?.id||!cvCandidateUrl(tab.url||''))return {ok:false,error:'Buka halaman catur yang didukung (sesuai main).'};
+    // The existing connect() path owns any board compatibility checks.
     const st=await hasHost()?await host('state'):{};
     const connected=activeSession?.tabId===tab.id&&activeSession?.url===tab.url;
     if(msg.kind==='connect'){

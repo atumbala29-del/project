@@ -114,3 +114,6 @@ For supported floating-control practice sessions, defer unsent recommendations d
 
 ## V1.3.32 Mobile URL parity
 Restore review-dom-core.js byte-for-byte from main (b98ad99436bd33c634d58ba6e64d1150769a24f3). The floating controller uses the existing cvCandidateUrl and board checks rather than a separate URL allowlist. The connection and analysis logic on main are unchanged. Mobile settings, popup and diagnostics remain. Use the extension only in modes where assistance is permitted.
+
+## V1.3.33 Mobile controller tab parity
+The floating controller now resolves the sender tab with chrome.tabs.get and uses the main panel's cvCandidateUrl check. It no longer requires a second active-tab flag, exact MessageSender.url equality or an extra board probe before toggling the controls. Extension sender and top-frame validation are retained, as are the existing connect() checks and session binding. No URL core or engine changes. Actual Android runtime testing remains necessary.
