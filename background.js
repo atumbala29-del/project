@@ -391,7 +391,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   if(fromBoard&&msg.action==='hud-control'&&sender.frameId===0){
    return sessionAction(async()=>{
     const tab=await cvActivePracticeTab(sender.tab.id);
-    if(!tab||tab.url!==sender.url||!cvMobileHudRoute(tab.url)||!['connect','auto'].includes(msg.kind)||typeof msg.enabled!=='boolean')return {ok:false,error:'Kontrol hanya tersedia di halaman latihan yang aktif.'};
+    if(!tab||tab.url!==sender.url||!cvCandidateUrl(tab.url)||!['connect','auto'].includes(msg.kind)||typeof msg.enabled!=='boolean')return {ok:false,error:'Kontrol hanya tersedia di halaman catur aktif yang didukung.'};
     if(cvWorldGameRoute(tab.url)){
      const probe=await board(tab.id,'probe');
      if(!probe?.ok)return {ok:false,error:probe?.error||'Mode latihan belum terverifikasi.'};

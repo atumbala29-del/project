@@ -809,7 +809,7 @@
  window.addEventListener('popstate',()=>{stable=last=lastHistoryKey='';count=0;invalidSince=0;});
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){loadShortcuts();if(connection){retry=true;tick();}}});
  loadShortcuts();
- const hudEligible=()=>cvMobileHudRoute(location.href)&&cvCandidateUrl(location.href)&&(!cvWorldGameRoute(location.href)||cvWorldPracticeUi());
+ const hudEligible=()=>cvCandidateUrl(location.href)&&(!cvWorldGameRoute(location.href)||cvWorldPracticeUi());
  globalThis.cvMountMobileHud?.({
   eligible:hudEligible,
   state:()=>({connected:connection&&boundUrl===location.href,automatic:autoMove.enabled,issue:autoMove.enabled?autoMoveIssue:'',phase:!autoMove.enabled?'':autoMoveJob?'Menunggu konfirmasi langkah':autoMoveTimer!==null?'Menunggu jadwal langkah':''}),

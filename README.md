@@ -111,3 +111,6 @@ The full configuration remains in the extension popup. On supported computer pra
 
 ## V1.3.31 Mobile practice input synchronization
 For supported floating-control practice sessions, defer unsent recommendations during transient board states and request a fresh recommendation when the same board becomes stable. Track sent and confirmed positions separately; a dispatched input is never replayed automatically on an uncertain acknowledgement. Increase the normal move confirmation window from 1 to 3 seconds for these practice sessions. Show waiting, input uncertainty and engine failures in the floating control, with amber warning color. Existing move input sequence, promotion behavior, timing settings and strength mode are retained. Android runtime validation is still required.
+
+## V1.3.32 Mobile URL parity
+Restore review-dom-core.js byte-for-byte from main (b98ad99436bd33c634d58ba6e64d1150769a24f3). The floating controller uses the existing cvCandidateUrl and board checks rather than a separate URL allowlist. The connection and analysis logic on main are unchanged. Mobile settings, popup and diagnostics remain. Use the extension only in modes where assistance is permitted.
