@@ -2,7 +2,7 @@
 (()=>{
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
- let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',stableSince=0,moveTiming=null,lastMoveDeadline=null,committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',lastConfirmedAutoMoveKey='',deferredRecommendationKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,pendingAutoDeadline=null,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
+ let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',stableSince=0,moveTiming=null,lastMoveDeadline=null,committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',lastConfirmedAutoMoveKey='',deferredRecommendationKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,pendingAutoDeadline=null,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[],sessionIssue='',healthPending=false,lastHealthCheck=0;
  const safeSend=msg=>{
   if(!chrome.runtime?.id)return Promise.reject(new Error('invalidated'));
   try{return chrome.runtime.sendMessage(msg);}catch(e){return Promise.reject(e);}
@@ -38,24 +38,30 @@
    if(!connection||held!==null)return;
    recoveringNow=true;
    
-   safeSend({target:'cv-bg',action:'watchdog-recover'}).catch(()=>{});
-   setTimeout(()=>{
-    if(connection){
-     recoveringNow=false;
-     
-     retry=true;
-     tick();
-    }
-   },1400);
-  },4500);
+   checkSessionHealth(true).finally(()=>{recoveringNow=false;});
+  },8000);
+ }
+ async function checkSessionHealth(force=false){
+  if(!connection||document.hidden||healthPending||(!force&&Date.now()-lastHealthCheck<5000))return;
+  healthPending=true;lastHealthCheck=Date.now();
+  const generation=eventGeneration,token=sessionToken;
+  try{
+   const r=await safeSend({target:'cv-bg',action:'session-health',sessionToken:token});
+   if(generation!==eventGeneration||token!==sessionToken)return;
+   if(r?.disconnected){stop(true);sessionIssue=r.error||'Sesi terputus. Hubungkan kembali.';}
+   else sessionIssue=r?.ok?'':r?.error||'Status host belum dapat dikonfirmasi.';
+  }catch(e){if(generation===eventGeneration)sessionIssue='Komunikasi dengan host terputus.';}
+  finally{healthPending=false;}
  }
  const emit=event=>{
   const generation=eventGeneration,token=sessionToken;
   if(event?.type==='position')armPaintWatchdog();
   return safeSend({target:'cv-bg',action:'event',event,sessionToken:token}).then(r=>{
-   if(generation===eventGeneration&&connection&&r?.ok===false&&!r?.error)stop(true);
+   if(generation!==eventGeneration||!connection)return;
+   if(r?.disconnected||(r?.ok===false&&!r?.error)){stop(true);sessionIssue=r?.error||'Sesi terputus. Hubungkan kembali.';}
+   else if(r?.ok===false||r?.error)sessionIssue=r?.error||'Host belum merespons.';
   }).catch(()=>{
-   if(generation===eventGeneration&&connection)stop();
+   if(generation===eventGeneration&&connection){stop();sessionIssue='Komunikasi dengan host terputus. Hubungkan kembali.';}
   });
  };
  function speakFallbackIndonesian(phrase){
@@ -597,7 +603,7 @@
  }
  function stop(retain=false){
   cancelAutoMove();
-  eventGeneration++;sessionToken='';trustedMoving=false;
+  eventGeneration++;sessionToken='';trustedMoving=false;sessionIssue='';lastHealthCheck=0;
   clearPaintWatchdog();
   stopKeepAlivePort();
   lastAutoMoveKey='';lastConfirmedAutoMoveKey='';deferredRecommendationKey='';autoMoveIssue='';
@@ -616,6 +622,7 @@
  window.addEventListener('blur',()=>{held=null;stable='';count=0;});
  function tick(){
   if(!connection)return;
+  checkSessionHealth();
   if(!chrome.runtime?.id){stop();return;}
   if(location.href!==boundUrl||!cvCandidateUrl(location.href)||(sessionUrl&&cvWorldGameRoute(sessionUrl)&&(location.href!==sessionUrl||!cvWorldPracticeUi()))){emit({type:'practice-ended'});stop();return;}
   if(held!==null||trustedMoving)return;
@@ -685,6 +692,9 @@
   if(msg.action==='speak-fallback'){speakFallbackIndonesian(msg.phrase);reply({ok:true});return;}
   if(msg.action==='stop-speak'){stopFallbackSpeech();reply({ok:true});return;}
   if(msg.action==='stop'){stop(msg.retain===true);reply({ok:true});return;}
+  if(msg.action==='session-status'){reply({ok:true,connected:connection&&boundUrl===location.href,url:location.href,sessionToken,autoMove:{...autoMove}});return;}
+  if(msg.action==='session-close'){if(connection&&msg.sessionToken===sessionToken)stop(true);reply({ok:true});return;}
+  if(msg.action==='session-refresh'){if(!connection||msg.sessionToken!==sessionToken){reply({ok:false});return;}retry=true;tick();reply({ok:true});return;}
   if(msg.action==='shortcuts'){const next=cvShortcutSettings(msg.shortcuts);if(JSON.stringify(next)!==JSON.stringify(shortcuts)){shortcuts=next;repeatKey=shortcuts.voiceRepeatKey||'off';keyArmed=mouseArmed=null;}reply({ok:true});return;}
   if(msg.action==='shortcut-check'){reply({ok:focusedShortcutPage()&&shortcuts[msg.shortcutAction]===msg.spec&&['connectKey','disconnectKey'].includes(msg.shortcutAction)});return;}
   if(!cvCandidateUrl(location.href)){stop();reply({ok:false});return;}
@@ -812,7 +822,7 @@
  const hudEligible=()=>cvCandidateUrl(location.href)&&(!cvWorldGameRoute(location.href)||cvWorldPracticeUi());
  globalThis.cvMountMobileHud?.({
   eligible:hudEligible,
-  state:()=>({connected:connection&&boundUrl===location.href,automatic:autoMove.enabled,issue:autoMove.enabled?autoMoveIssue:'',phase:!autoMove.enabled?'':autoMoveJob?'Menunggu konfirmasi langkah':autoMoveTimer!==null?'Menunggu jadwal langkah':''}),
+  state:()=>({connected:connection&&boundUrl===location.href,automatic:autoMove.enabled,issue:sessionIssue||(autoMove.enabled?autoMoveIssue:''),phase:!autoMove.enabled?'':autoMoveJob?'Menunggu konfirmasi langkah':autoMoveTimer!==null?'Menunggu jadwal langkah':''}),
   action:kind=>safeSend({target:'cv-bg',action:'hud-control',kind,enabled:kind==='connect'?!connection:!autoMove.enabled})
  });
  window.addEventListener('pagehide',stop);

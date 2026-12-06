@@ -1,5 +1,5 @@
 'use strict';
-const $=id=>document.getElementById(id),maxThreads=Math.max(1,Math.min(4,navigator.hardwareConcurrency||2));
+const $=id=>document.getElementById(id),maxThreads=Math.max(1,Math.min(32,navigator.hardwareConcurrency||4));
 const delayChoices=[0,1,2,3,5,8,10,15];
 const thresholdChoices=[10,15,20,30,45,60];
 const settings={strengthMode:'maximum',elo:2000,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:Math.min(2,maxThreads),hash:64,depth:20,seconds:5,autoMove:false,autoMoveMaxDelay:5,dynamicTimer:true,dynamicThreshold:30};
@@ -10,7 +10,7 @@ const send=async(action,data={})=>{
  if(data.settings)await saveMobilePreferences();
  return chrome.runtime.sendMessage({target:'cv-bg',action,...data});
 };
-saveMobilePreferences();
+chrome.storage.local.get('cv-mobile-panel-settings').then(r=>{if(!r['cv-mobile-panel-settings'])return saveMobilePreferences();}).catch(()=>{});
 for(const [k,a] of Object.entries(choices))for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e||k in CV_SHORTCUT_DEFAULTS||k==='strengthMode'||k==='elo')continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));send('settings',{settings}).catch(()=>{});};}
 function renderStrength(){
@@ -109,7 +109,7 @@ let editingFen=false,busy=false,patternKey='',localError='';
 $('fen').oninput=()=>editingFen=true;
 async function refresh(){
  if(busy)return;
- try{const s=await send('state');if(!s?.ok){$('status').textContent=s?.error||'Host belum siap.';return;}
+ try{const s=await send('state');if(!s?.ok){$('status').textContent=s?.error||'Host belum siap.';$('engine').textContent='Status engine tidak terkonfirmasi';return;}
  $('disconnect').disabled=s.tabId==null;$('attach').disabled=s.tabId!=null;$('confirm').disabled=!s.ready;
  if(s.tabId!=null)localError='';
  if(!localError)$('status').textContent=s.status||'Belum terhubung';
@@ -135,7 +135,7 @@ async function refreshLocalAuto(){
   const tab=await activeCurrentTab();
   let r=null;
   if(tab?.id!=null&&tab.url===localStudioUrl)r=await localStudioMessage(tab,'state');
-  else if(tab?.id!=null&&cvCandidateUrl(tab.url||''))r=await send('local-auto',{tabId:tab.id,subAction:'state',desiredEnabled:!!settings.autoMove,maxDelay:settings.autoMoveMaxDelay,dynamicTimer:!!settings.dynamicTimer,dynamicThreshold:settings.dynamicThreshold});
+  else if(tab?.id!=null&&cvCandidateUrl(tab.url||''))r=await send('local-auto',{tabId:tab.id,subAction:'state'});
   if(id!==localAutoGeneration||localAutoBusy)return;
   const available=r?.ok===true;
   $('localAutoMove').disabled=!available;
@@ -143,7 +143,7 @@ async function refreshLocalAuto(){
   if(dynEl)dynEl.disabled=!available;
   if(thrEl)thrEl.disabled=!available||!settings.dynamicTimer;
   $('localAutoMove').checked=available&&!!r.enabled;
-  settings.autoMove=available&&!!r.enabled;
+  if(available)settings.autoMove=!!r.enabled;
   if(delayEl)delayEl.value=String(settings.autoMoveMaxDelay);
   if(dynEl)dynEl.checked=!!settings.dynamicTimer;
   if(thrEl)thrEl.value=String(settings.dynamicThreshold);

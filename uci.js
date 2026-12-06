@@ -44,13 +44,13 @@ function cvWebSearchBudget(ms,deadline,minimum=1,now=Date.now()){
  return Math.min(ms,Math.max(floor,Math.floor(deadline-now)));
 }
 class CvWebEngine{
- constructor(resources={}){this.resources=cvWebResources(resources);this.worker=new Worker(this.resources.threads>1?'vendor/stockfish-19.js':'vendor/stockfish-19-single.js');this.wait=null;this.closed=false;this.name='';this.eloRange=null;this.limitSupported=false;this.activeElo=null;this.activeMultiPV=null;this.searching=false;this.interrupted=false;this.worker.onmessage=e=>{for(const l of String(e.data).split(/\r?\n/)){if(l.startsWith('id name '))this.name=l.slice(8);this.wait?.accept(l);}};this.worker.onerror=e=>this.fail(Error('Stockfish gagal dimuat: '+(e.message||'worker error')));}
+ constructor(resources={}){this.resources=cvWebResources(resources);this.worker=new Worker(this.resources.threads>1?'vendor/stockfish-19.js':'vendor/stockfish-19-single.js');this.wait=null;this.closed=false;this.name='';this.eloRange=null;this.limitSupported=false;this.activeElo=null;this.activeMultiPV=null;this.searching=false;this.interrupted=false;this.worker.onmessage=e=>{for(const l of String(e.data).split(/\r?\n/)){if(l.startsWith('id name '))this.name=l.slice(8);this.wait?.accept(l);}};this.worker.onerror=e=>this.close(Error('Stockfish gagal dimuat: '+(e.message||'worker error')));}
  fail(e){if(this.wait){const w=this.wait;this.wait=null;clearTimeout(w.timer);w.reject(e);}}
- stopSearch(){if(this.searching&&!this.interrupted){this.interrupted=true;this.worker.postMessage('stop');}}
- close(){this.closed=true;this.fail(Error('dibatalkan'));this.worker.terminate();}
+ stopSearch(){if(!this.closed&&this.searching&&!this.interrupted){this.interrupted=true;try{this.worker.postMessage('stop');}catch(e){this.close(e);}}}
+ close(reason=Error('dibatalkan')){if(this.closed)return;this.closed=true;this.fail(reason);try{this.worker.terminate();}catch{}}
  exchange(commands,match,consume,timeout){
   if(this.closed||this.wait)return Promise.reject(Error('mesin sibuk'));
-  return new Promise((resolve,reject)=>{const w={reject,timer:null,accept:l=>{consume?.(l);if(match(l)){clearTimeout(w.timer);this.wait=null;resolve(l);}}};this.wait=w;w.timer=setTimeout(()=>{this.fail(Error('Stockfish timeout'));this.close();},timeout);try{for(const c of commands)this.worker.postMessage(c);}catch(e){this.fail(e);}});
+  return new Promise((resolve,reject)=>{const w={reject,timer:null,accept:l=>{try{consume?.(l);if(match(l)){clearTimeout(w.timer);this.wait=null;resolve(l);}}catch(e){this.close(e);}}};this.wait=w;w.timer=setTimeout(()=>{this.fail(Error('Stockfish timeout'));this.close();},timeout);try{for(const c of commands)this.worker.postMessage(c);}catch(e){this.close(e);}});
  }
  async init(){await this.exchange(['uci'],l=>l==='uciok',l=>{const r=l.match(/^option name UCI_Elo type spin default \d+ min (\d+) max (\d+)\s*$/i);if(r)this.eloRange={min:Number(r[1]),max:Number(r[2])};if(/^option name UCI_LimitStrength type check\b/i.test(l))this.limitSupported=true;},45000);if(!/Stockfish\s+19(?:\b|\.)/i.test(this.name))throw Error('Versi mesin tidak sesuai: '+this.name);await this.exchange(['setoption name Threads value '+this.resources.threads,'setoption name Hash value '+this.resources.hash,'setoption name UCI_LimitStrength value false','setoption name Skill Level value 20','isready'],l=>l==='readyok',null,10000);}
  async prepareSearch(multi,elo=null,fast=false){

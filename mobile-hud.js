@@ -29,11 +29,11 @@
   function render(){
    if(!host)return;
    const s=state(),connected=!!s.connected,automatic=connected&&!!s.automatic;
-   const issue=automatic?String(s.issue||''):'',message=note||issue||(automatic?s.phase||'':'');
+   const issue=String(s.issue||''),message=note||issue||(automatic?s.phase||'':'');
    const key=[open,busy,connected,automatic,message,issue].join('|');if(key===last)return;last=key;
    toggle.hidden=open;toggle.dataset.on=String(connected);toggle.setAttribute('aria-expanded',String(open));
    bar.hidden=!open;play.disabled=busy;run.disabled=busy||!connected;mini.disabled=busy;
-   play.dataset.on=String(connected);run.dataset.on=String(automatic);run.dataset.warning=String(!!issue);toggle.dataset.warning=String(!!issue);
+   play.dataset.on=String(connected);play.dataset.warning=String(!!issue);run.dataset.on=String(automatic);run.dataset.warning=String(!!issue);toggle.dataset.warning=String(!!issue);
    play.setAttribute('aria-pressed',String(connected));run.setAttribute('aria-pressed',String(automatic));
    play.title=connected?'Disconnect':'Connect';play.setAttribute('aria-label',play.title);
    run.title=automatic?'Stop Auto Move':'Start Auto Move';run.setAttribute('aria-label',run.title);
@@ -67,9 +67,13 @@
    if(eligible()){mount();render();}
    else if(host){host.remove();host=null;open=false;note='';last='';}
   }
-  refresh();const timer=setInterval(refresh,600);
-  window.addEventListener('pagehide',()=>{clearInterval(timer);host?.remove();},{once:true});
-  window.addEventListener('pageshow',refresh);
+  let timer=null;
+  function resume(){refresh();if(timer===null)timer=setInterval(refresh,600);}
+  function suspend(){if(timer!==null)clearInterval(timer);timer=null;host?.remove();host=null;}
+  resume();
+  window.addEventListener('pagehide',suspend);
+  window.addEventListener('pageshow',resume);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume();});
   return refresh;
  };
 })();

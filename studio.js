@@ -84,7 +84,7 @@ function cvArchivePgn(raw,name){
 const $=id=>document.getElementById(id);
 let position=parseFen(BASE_FEN),orientation=1,undo=[],entries=[],redo=[],selected=-1,last=null,hint=null,engine=null,epoch=0,working=false,notice='',marks=null;
 let autoMoveEnabled=false,autoMoveSide='bottom',localStudioTabId=null;
-const maxThreads=Math.max(1,Math.min(4,navigator.hardwareConcurrency||2));
+const maxThreads=Math.max(1,Math.min(32,navigator.hardwareConcurrency||4));
 const settings={hint:true,grade:true,tac:true,depth:20,seconds:5,threads:Math.min(2,maxThreads),hash:64};
 try{const saved=JSON.parse(localStorage.getItem('cv-studio-settings')||'{}');for(const k of ['hint','grade','tac'])if(typeof saved[k]==='boolean')settings[k]=saved[k];if([8,10,12,15,18,20,25,30,35,40,50].includes(saved.depth))settings.depth=saved.depth;if([2,5,10,20,40,60,120].includes(saved.seconds))settings.seconds=saved.seconds;if(Number.isInteger(saved.threads)&&saved.threads>=1&&saved.threads<=maxThreads)settings.threads=saved.threads;if([32,64,128,256,512,1024].includes(saved.hash))settings.hash=saved.hash;}catch{}
 for(let n=1;n<=maxThreads;n++)$('threads').add(new Option(n+(n===maxThreads?' (maksimum)':''),n));for(const n of [32,64,128,256,512,1024])$('hash').add(new Option(n+' MB',n));

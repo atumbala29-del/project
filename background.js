@@ -2,7 +2,8 @@
 importScripts('review-dom-core.js');
 const page=n=>chrome.runtime.getURL(n);
 // Mobile uses the action popup; the same panel is also available in extension options.
-let creating=null,recoveringHost=null,activeSession=null;
+let creating=null,recoveringHost=null,activeSession=null,restorePromise=null,sessionWrites=Promise.resolve();
+const SESSION_KEY='cv-mobile-session';
 function isDeadReceiverError(err){
  const m=String(err||'').toLowerCase();
  return m.includes('receiving end does not exist')||m.includes('message port closed')||m.includes('could not establish connection');
@@ -26,26 +27,35 @@ async function closeHost(){
  await Promise.all(tabs.map(t=>chrome.tabs.remove(t.id).catch(()=>{})));
  mobileHostTabId=null;
 }
+async function waitHostReady(attempts=3){
+ for(let i=0;i<attempts;i++){
+  const s=await hostRaw('state',{},1000);
+  if(s?.ok)return s;
+  if(i+1<attempts)await new Promise(resolve=>setTimeout(resolve,250));
+ }
+ return null;
+}
 async function ensureHost(){
  if(creating)return creating;
  creating=(async()=>{
-  if(await offscreenExists())return;
-  const existing=await hostTabs();
-  if(existing.length){mobileHostTabId=existing[0].id;return;}
+  const offscreen=await offscreenExists(),existing=await hostTabs();
+  if(offscreen||existing.length){
+   if(existing.length)mobileHostTabId=existing[0].id;
+   if(await waitHostReady())return;
+   if(activeSession)throw Error('Host Stockfish tidak merespons.');
+   await closeHost();
+  }
   if(typeof chrome.offscreen?.createDocument==='function'){
    try{
     await chrome.offscreen.createDocument({url:'review-host.html',reasons:['WORKERS'],justification:'Run the Stockfish worker independently of the mobile controller.'});
-    return;
+    if(await waitHostReady(10))return;
+    await chrome.offscreen.closeDocument().catch(()=>{});
    }catch(e){console.warn('Offscreen host unavailable, using background extension tab',e);}
   }
   const tab=await chrome.tabs.create({url:page('review-host.html'),active:false});
   mobileHostTabId=tab.id;
   // Wait for the host's message listener before accepting the first request.
-  for(let attempt=0;attempt<20;attempt++){
-   const state=await hostRaw('state',{},750);
-   if(state?.ok)return;
-   await new Promise(resolve=>setTimeout(resolve,250));
-  }
+  if(await waitHostReady(20))return;
   if(mobileHostTabId!=null)await chrome.tabs.remove(mobileHostTabId).catch(()=>{});
   mobileHostTabId=null;
   throw Error('Host Stockfish tidak siap. Periksa dukungan extension dan tab background Kribo.');
@@ -83,13 +93,18 @@ async function recoverHost(){
  recoveringHost=(async()=>{
   try{
    if(creating)await creating;
+   const session=activeSession;
+   if(session){
+    const live=await board(session.tabId,'session-status',{},1500);
+    if(activeSession!==session||!live?.connected||live.sessionToken!==session.sessionToken||live.url!==session.url)throw Error('Sesi papan sudah berubah.');
+   }
    if(await hasHost())await closeHost();
    await ensureHost();
-   if(activeSession){
-    await hostRaw('start',{tabId:activeSession.tabId,url:activeSession.url,settings:activeSession.settings,sessionToken:activeSession.sessionToken},3500);
-    if(activeSession.lastPositionEvent){
-     await hostRaw('event',{tabId:activeSession.tabId,event:activeSession.lastPositionEvent,sessionToken:activeSession.sessionToken},3500);
-    }
+   if(session&&activeSession===session){
+    const started=await hostRaw('start',{tabId:session.tabId,url:session.url,settings:session.settings,sessionToken:session.sessionToken},3500);
+    if(!started?.ok)throw Error(started?.error||'Host gagal memulihkan sesi.');
+    const fresh=await board(session.tabId,'session-refresh',{sessionToken:session.sessionToken},1500);
+    if(!fresh?.ok)throw Error(fresh?.error||'Papan belum siap.');
    }
   }finally{
    recoveringHost=null;
@@ -101,25 +116,25 @@ async function host(action,data={}){
  if(['stop','ended'].includes(action)&&!await hasHost())return {ok:true};
  const res=await hostRaw(action,data,3500);
  if((res?.timedOut||isDeadReceiverError(res?.error))&&['event','settings','start','confirm','pattern'].includes(action)&&activeSession){
-  await recoverHost().catch(()=>{});
-  if(activeSession&&(action==='event'||action==='settings'||action==='start')){
-   return hostRaw(action,data,3500);
-  }
+  const session=activeSession;
+  try{await recoverHost();}catch(e){return {ok:false,error:e.message||'Pemulihan host gagal.'};}
+  if(activeSession===session&&action==='event')return {ok:true,recovering:true};
+  if(activeSession===session&&action==='settings')return hostRaw(action,data,3500);
  }
  return res;
 }
-function board(tabId,action,data={}){
+function board(tabId,action,data={},timeoutMs=5000){
  return new Promise(resolve=>{
-  if(tabId==null){resolve({ok:false});return;}
+  if(tabId==null){resolve({ok:false,error:'Tab tidak tersedia.'});return;}
+  let settled=false;
+  const finish=result=>{if(settled)return;settled=true;clearTimeout(timer);resolve(result);};
+  const timer=setTimeout(()=>finish({ok:false,timedOut:true,error:'Papan tidak merespons dalam batas waktu.'}),timeoutMs);
   try{
    chrome.tabs.sendMessage(tabId,{target:'cv-board',action,...data},res=>{
     const err=chrome.runtime.lastError;
-    if(err)resolve({ok:false,error:err.message||String(err)});
-    else resolve(res||{ok:false});
+    finish(err?{ok:false,error:err.message||String(err)}:res||{ok:false,error:'Papan tidak mengirim respons.'});
    });
-  }catch(e){
-   resolve({ok:false,error:e.message||String(e)});
-  }
+  }catch(e){finish({ok:false,error:e.message||String(e)});}
  });
 }
 async function activeTab(){
@@ -235,9 +250,51 @@ function resolveDynamicHostSettings(clockSeconds,fallbackSettings){
  }
  return {tier:'normal',settings:{...base,...mobileCap,hint:hintForced,autoMove:automatic,instant:false}};
 }
+// Session storage contains identity and preferences only, not moves.
+function persistSession(){
+ const record=activeSession?{tabId:activeSession.tabId,url:activeSession.url,sessionToken:activeSession.sessionToken,baseSettings:userBaseSettings?{...userBaseSettings}:null}:null;
+ sessionWrites=sessionWrites.catch(()=>{}).then(async()=>{
+  try{
+   if(!chrome.storage?.session)return;
+   if(record)await chrome.storage.session.set({[SESSION_KEY]:record});
+   else await chrome.storage.session.remove(SESSION_KEY);
+  }catch{}
+ });
+ return sessionWrites;
+}
+function matchingSession(st,live,tab){
+ return !!(tab&&st?.ok&&live?.ok&&live.connected&&st.tabId===tab.id&&st.boundUrl===tab.url&&live.url===tab.url&&typeof st.sessionToken==='string'&&st.sessionToken&&st.sessionToken===live.sessionToken);
+}
+async function restoreSession(){
+ if(restorePromise)return restorePromise;
+ restorePromise=(async()=>{
+  if(activeSession||!await hasHost())return;
+  const st=await hostRaw('state',{},1500);
+  if(!st?.ok||st.tabId==null||!st.sessionToken)return;
+  const tab=await chrome.tabs.get(st.tabId).catch(()=>null);
+  if(!tab?.id||!cvCandidateUrl(tab.url||''))return;
+  const live=await board(tab.id,'session-status',{},1500);
+  if(!matchingSession(st,live,tab))return;
+  let record=null;
+  try{record=(await chrome.storage?.session?.get(SESSION_KEY))?.[SESSION_KEY]||null;}catch{}
+  const saved=await chrome.storage.local.get('cv-mobile-panel-settings').catch(()=>({}));
+  const same=record?.sessionToken===st.sessionToken&&record?.tabId===tab.id;
+  userBaseSettings={...(st.settings||{}),...(same?record.baseSettings||{}:saved['cv-mobile-panel-settings']||{}),autoMove:!!live.autoMove?.enabled};
+  syncAutoMoveConfig(userBaseSettings);
+  syncAutoMoveConfig({autoMove:!!live.autoMove?.enabled,autoMoveMaxDelay:live.autoMove?.maxDelay,dynamicTimer:live.autoMove?.dynamicTimer,dynamicThreshold:live.autoMove?.dynamicThreshold});
+  activeSession={tabId:tab.id,url:tab.url,sessionToken:st.sessionToken,settings:{...st.settings},lastPositionEvent:null};
+  appliedStockfishTier='';lastClockSeconds=null;
+  await persistSession();
+ })().catch(e=>console.warn('Mobile session restore:',e));
+ return restorePromise;
+}
 function sessionAction(fn){const result=sessionJobs.catch(()=>{}).then(fn);sessionJobs=result.catch(()=>{});return result;}
 async function connect(tab,settings,resume=false,shortcut=false){
  if(!tab?.id||!cvCandidateUrl(tab.url||''))throw Error('Buka halaman Chess.com, World Chess, atau Lichess, lalu Hubungkan papan.');
+ if(activeSession&&!await waitHostReady(1)){
+  const oldSession=activeSession;activeSession=null;
+  await persistSession();await board(oldSession.tabId,'session-close',{sessionToken:oldSession.sessionToken});
+ }
  await ensureHost(tab.id);
  const old=await host('state');
  if(!resume)await chrome.scripting.executeScript({target:{tabId:tab.id},files:['review-dom-core.js','worldchess-adapter.js','mobile-hud.js','review-dom-bridge.js']}).catch(()=>{});
@@ -255,14 +312,17 @@ async function connect(tab,settings,resume=false,shortcut=false){
  lastClockSeconds=null;
  const dyn=resolveDynamicHostSettings(null,chosen);
  activeSession={tabId:tab.id,url:tab.url,settings:dyn.settings,sessionToken,lastPositionEvent:null};
- await host('start',{tabId:tab.id,url:tab.url,settings:dyn.settings,sessionToken});
+ const opened=await hostRaw('start',{tabId:tab.id,url:tab.url,settings:dyn.settings,sessionToken},3500);
+ if(!opened?.ok){activeSession=null;await persistSession();await host('stop');throw Error(opened?.error||'Host Stockfish gagal mengonfirmasi koneksi.');}
  const started=await board(tab.id,'start',{shortcuts:cvShortcutSettings(chosen),sessionToken,autoMove:autoMoveState});
- if(!started?.ok){activeSession=null;await host('stop');throw Error(started?.error||'Papan tidak dapat dihubungkan.');}
+ if(!started?.ok){activeSession=null;await persistSession();await board(tab.id,'session-close',{sessionToken});await host('stop');throw Error(started?.error||'Papan tidak dapat dihubungkan.');}
+ await persistSession();
  return {ok:true};
 }
 async function stopSession(){
  const prev=activeSession;
  activeSession=null;
+ await persistSession();
  const existing=await hasHost();
  const old=existing?await host('state'):{};
  stopVoice();appliedStockfishTier='';lastClockSeconds=null;
@@ -316,15 +376,27 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
  const panel=sender.url===page('review-panel.html'),fromHost=sender.url===page('review-host.html'),fromBoard=sender.tab?.id!=null;
  if(!panel&&!fromHost&&!fromBoard)return;
  (async()=>{
+  await restoreSession();
   if(panel){
    if(msg.action==='voices'){const voices=await refreshIndonesianVoices();return {ok:true,voices:voices.length?voices.map(v=>({name:v.voiceName,lang:v.lang,remote:!!v.remote})):[{name:'Android Speech (id-ID)',lang:'id-ID',remote:false}]};}
    if(msg.action==='attach'){
     const tab=await activeTab();
     return sessionAction(()=>connect(tab,msg.settings));
    }
-   if(msg.action==='state'&&!activeSession&&!await hasHost())return {ok:true,tabId:null,ready:false,status:'Belum terhubung',engine:'Belum terhubung'};
+   if(msg.action==='state'){
+    if(!await hasHost())return {ok:true,tabId:null,ready:false,status:'Belum terhubung',engine:'Belum terhubung'};
+    const st=await hostRaw('state');
+    if(!st?.ok)return {ok:false,error:'Host Stockfish tidak merespons. Periksa koneksi.'};
+    if(st.tabId!=null&&!activeSession)return {ok:true,tabId:null,ready:false,status:'Sesi lama tidak terverifikasi. Hubungkan kembali.',engine:'Belum terhubung'};
+    return st;
+   }
+   if(msg.action==='stop')return sessionAction(stopSession);
+   if(msg.action==='local-auto'&&msg.subAction==='state'&&!await hasHost())return {ok:true,...autoMoveState,enabled:false,status:'Belum terhubung'};
+   if(msg.action==='settings'&&!activeSession&&!await hasHost()){
+    userBaseSettings={...msg.settings};syncAutoMoveConfig({...msg.settings,autoMove:false});
+    await refreshShortcutPages(msg.settings);return {ok:true};
+   }
    await ensureHost();
-   if(msg.action==='state')return host('state');
    if(msg.action==='local-auto'){
     const tab=msg.tabId!=null?await chrome.tabs.get(msg.tabId).catch(()=>null):await activeTab();
     if(!tab?.id||!cvCandidateUrl(tab.url||''))return {ok:false,error:'Buka Chess.com, World Chess, atau Lichess terlebih dahulu.'};
@@ -346,12 +418,10 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
       if(!accepted?.ok)throw Error(accepted?.error||'Auto Move gagal diterapkan pada papan.');
       await host('settings',{settings:dyn.settings});
      }
+     await persistSession();
      return {ok:true,...autoMoveState,status:autoMoveStatusText(autoMoveState)};
     }
-    // A state poll must not overwrite the actual session's enabled state.
-    if(Number.isFinite(Number(msg.maxDelay)))autoMoveState.maxDelay=Math.max(0,Number(msg.maxDelay));
-    if(typeof msg.dynamicTimer==='boolean')autoMoveState.dynamicTimer=msg.dynamicTimer;
-    if(Number.isFinite(Number(msg.dynamicThreshold)))autoMoveState.dynamicThreshold=Math.max(5,Number(msg.dynamicThreshold));
+    // State poll is read-only.
     if((activeSession?.tabId??st?.tabId)===tab.id){
      const r=await board(tab.id,'local-auto',{subAction:'state'});
      if(r?.ok)return {...autoMoveState,...r,status:r.issue||autoMoveStatusText({...autoMoveState,...r})};
@@ -370,12 +440,11 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
      return cvRunTabShortcut(st,tab,action);
     });
    }
-   if(msg.action==='stop')return sessionAction(stopSession);
    if(msg.action==='settings'){
     const current=await host('state');
     if(!msg.settings?.hint||!msg.settings?.hintVoice||current?.settings?.voiceName!==msg.settings.voiceName||current?.settings?.voiceFormat!==msg.settings.voiceFormat)stopVoice();
-    userBaseSettings={...msg.settings};
-    syncAutoMoveConfig(msg.settings);
+    userBaseSettings={...msg.settings,autoMove:!!autoMoveState.enabled};
+    syncAutoMoveConfig(userBaseSettings);
     appliedStockfishTier='';
     const targetTabId=activeSession?.tabId??current?.tabId;
     if(targetTabId!=null)await board(targetTabId,'local-auto',{subAction:'set',...autoMoveState});
@@ -383,6 +452,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     appliedStockfishTier=dyn.tier;
     if(activeSession)activeSession.settings=dyn.settings;
     const r=await host('settings',{settings:dyn.settings});
+    await persistSession();
     await refreshShortcutPages(msg.settings);
     return r;
    }
@@ -420,7 +490,9 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
      if(!accepted?.ok)throw Error(accepted?.error||'Auto Move tidak dapat diterapkan.');
      const result=await host('settings',{settings:dyn.settings});
      if(!result?.ok)throw Error(result?.error||'Stockfish belum siap.');
+     if(!activeSession||activeSession.tabId!==tab.id)throw Error('Sesi berubah selama permintaan.');
      activeSession.settings=dyn.settings;appliedStockfishTier=dyn.tier;
+     await persistSession();
      return {ok:true,enabled:msg.enabled};
     }catch(e){
      autoMoveState.enabled=previous;
@@ -430,12 +502,13 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     }
    });
   }
-  if(fromBoard&&msg.action==='watchdog-recover'&&sender.frameId===0){
-   if(activeSession&&activeSession.tabId===sender.tab.id){
-    await recoverHost();
-    return {ok:true};
-   }
-   return {ok:false};
+  if(fromBoard&&msg.action==='watchdog-recover'&&sender.frameId===0)return {ok:false};
+  if(fromBoard&&msg.action==='session-health'&&sender.frameId===0){
+   if(sender.id!==chrome.runtime.id||activeSession?.tabId!==sender.tab.id||!msg.sessionToken||activeSession.sessionToken!==msg.sessionToken)return {ok:false,disconnected:true,error:'Sesi tidak lagi tersedia.'};
+   const st=await hostRaw('state',{},1500);
+   if(st?.ok&&st.tabId===activeSession?.tabId&&st.sessionToken===msg.sessionToken)return {ok:true,engine:st.engine,ready:st.ready};
+   if(st?.ok)return {ok:false,disconnected:true,error:'Host tidak memiliki sesi yang sama.'};
+   return {ok:false,error:'Host Stockfish tidak merespons. Hubungkan kembali jika kendala berlanjut.'};
   }
   if(fromBoard&&msg.action==='notice'&&sender.frameId===0){
    await ensureHost(sender.tab.id);
@@ -483,10 +556,10 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     expectedToken=st?.sessionToken;
     baseSettings=st?.settings;
    }
-   if(id!==expectedId||!msg.sessionToken||msg.sessionToken!==expectedToken)return {ok:false};
-   if(!await validTab(id)){if(voiceTab===id)stopVoice();activeSession=null;await host('ended',{tabId:id});return {ok:false};}
+   if(id!==expectedId||!msg.sessionToken||msg.sessionToken!==expectedToken||!activeSession)return {ok:false,disconnected:true,error:'Sesi papan tidak terverifikasi.'};
+   if(!await validTab(id)){if(voiceTab===id)stopVoice();activeSession=null;await persistSession();await host('ended',{tabId:id});return {ok:false};}
    if((voiceTab===null||voiceTab===id)&&['position','changing','unavailable','practice-ended'].includes(msg.event?.type))stopVoice();
-   if(msg.event?.type==='practice-ended'){lastClockSeconds=null;activeSession=null;await host('ended',{tabId:id});return {ok:false};}
+   if(msg.event?.type==='practice-ended'){lastClockSeconds=null;activeSession=null;await persistSession();await host('ended',{tabId:id});return {ok:false};}
    let eventSettings=null;
    if(msg.event?.type==='position'){
     if(activeSession)activeSession.lastPositionEvent=msg.event;
@@ -507,7 +580,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
    const expectedId=activeSession?.tabId;
    const expectedToken=activeSession?.sessionToken;
    if(expectedId==null||!expectedToken||expectedId!==msg.tabId||!msg.sessionToken||msg.sessionToken!==expectedToken)return {ok:false};
-   if(!await validTab(msg.tabId)){if(voiceTab===msg.tabId)stopVoice();activeSession=null;await host('ended',{tabId:msg.tabId});return {ok:false};}
+   if(!await validTab(msg.tabId)){if(voiceTab===msg.tabId)stopVoice();activeSession=null;await persistSession();await host('ended',{tabId:msg.tabId});return {ok:false};}
    try{
     const message=msg.message;
     if(message?.type==='clear'&&(voiceTab===null||voiceTab===msg.tabId))stopVoice(false);
@@ -524,14 +597,14 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
 chrome.tabs.onRemoved.addListener(id=>{
  if(id===mobileHostTabId){mobileHostTabId=null;return;}
  if(voiceTab===id)stopVoice();
- if(activeSession?.tabId===id)activeSession=null;
+ if(activeSession?.tabId===id){activeSession=null;persistSession();}
  host('ended',{tabId:id});
 });
 chrome.tabs.onUpdated.addListener((id,change,tab)=>{
  if(id===mobileHostTabId||tab?.url===page('review-host.html')||tab?.pendingUrl===page('review-host.html'))return;
  if(change.status==='loading'||change.url){
   if(voiceTab===id)stopVoice();
-  if(activeSession?.tabId===id&&change.url&&change.url!==activeSession.url)activeSession=null;
+  if(activeSession?.tabId===id&&change.url&&change.url!==activeSession.url){activeSession=null;persistSession();}
   host('ended',{tabId:id});
  }
  if(change.status==='complete'&&cvShortcutSite(tab?.url||'')){
