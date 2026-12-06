@@ -36,6 +36,7 @@ jobs:
         run: |
           node tests/mobile-practice-sync.cjs
           node tests/mobile-url-parity.cjs
+          node tests/mobile-engine-recovery.cjs
       - name: Create extension ZIP
         run: git archive --format=zip --output=chess-vision-mobile.zip HEAD -- . ':(exclude).github'
       - name: Verify ZIP integrity and publish source download link

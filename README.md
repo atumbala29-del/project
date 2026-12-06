@@ -117,3 +117,6 @@ Restore review-dom-core.js byte-for-byte from main (b98ad99436bd33c634d58ba6e64d
 
 ## V1.3.33 Mobile controller tab parity
 The floating controller now resolves the sender tab with chrome.tabs.get and uses the main panel's cvCandidateUrl check. It no longer requires a second active-tab flag, exact MessageSender.url equality or an extra board probe before toggling the controls. Extension sender and top-frame validation are retained, as are the existing connect() checks and session binding. No URL core or engine changes. Actual Android runtime testing remains necessary.
+
+## V1.3.34 Mobile search deadline recovery
+The mobile analysis caller reserves up to 250 ms of the requested search budget when the absolute deadline is already exhausted by UCI setup, capped by the requested movetime. On an empty or failed recommendation, Auto Move analysis tries once more without the stale deadline, preserving the existing FEN validator, native ELO and position/session checks. A failed search can recreate the engine once; an empty search reuses the worker. This can add search latency but does not resend board inputs. No URL or host-permission changes. Runtime Android validation is still necessary.

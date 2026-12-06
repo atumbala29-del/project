@@ -37,6 +37,12 @@ function cvWebSelectedMove(records){
  }
  return {best,bestScore:null,bestLine:best,depth:null};
 }
+// The mobile caller may reserve a small analysis window after UCI setup.
+function cvWebSearchBudget(ms,deadline,minimum=1,now=Date.now()){
+ if(!Number.isFinite(deadline))return ms;
+ const floor=Math.max(1,Math.floor(Number(minimum)||1));
+ return Math.min(ms,Math.max(floor,Math.floor(deadline-now)));
+}
 class CvWebEngine{
  constructor(resources={}){this.resources=cvWebResources(resources);this.worker=new Worker(this.resources.threads>1?'vendor/stockfish-19.js':'vendor/stockfish-19-single.js');this.wait=null;this.closed=false;this.name='';this.eloRange=null;this.limitSupported=false;this.activeElo=null;this.activeMultiPV=null;this.searching=false;this.interrupted=false;this.worker.onmessage=e=>{for(const l of String(e.data).split(/\r?\n/)){if(l.startsWith('id name '))this.name=l.slice(8);this.wait?.accept(l);}};this.worker.onerror=e=>this.fail(Error('Stockfish gagal dimuat: '+(e.message||'worker error')));}
  fail(e){if(this.wait){const w=this.wait;this.wait=null;clearTimeout(w.timer);w.reject(e);}}
@@ -66,7 +72,7 @@ class CvWebEngine{
   if(options.current&&!options.current())return records;
   // Recompute after UCI setup: the deadline includes time already spent.
   const bounded=Number.isFinite(options.deadline);
-  if(bounded)ms=Math.min(ms,Math.max(1,Math.floor(options.deadline-Date.now())));
+  if(bounded)ms=cvWebSearchBudget(ms,options.deadline,options.minimumSearchMs);
   this.searching=true;this.interrupted=false;
   let stopTimer=null;
   try{
@@ -82,7 +88,7 @@ class CvWebEngine{
  async recommendLimited(fen,depth,ms,elo,options={}){
   const fast=options.instant===true||options.fast===true;
   try{
-   const records=await this.search(fen,depth,ms,1,undefined,undefined,undefined,8,{elo,fast,current:options.current,deadline:options.deadline});
+   const records=await this.search(fen,depth,ms,1,undefined,undefined,undefined,8,{elo,fast,current:options.current,deadline:options.deadline,minimumSearchMs:options.minimumSearchMs});
    return cvWebSelectedMove(records);
   }finally{
    // Keep native strength configured between critical searches. A subsequent

@@ -112,6 +112,29 @@ function cvLimitedHint(fen,result,elo){
   return {move,notation:san(p,move),score:Number.isFinite(result.bestScore)?result.bestScore:null,depth:Number.isInteger(result.depth)?result.depth:null,reason:'Pilihan asli Stockfish dengan target ELO '+elo+'.',line:replay.san,side:p.t,brilliant:null,limited:true,elo};
  }catch{return null;}
 }
+// At most one recovery, only for the still-current position. Never replay input.
+async function cvMobileFindRecommendation({query,publish,current,hasHint,allowRetry,recover,onRetry}){
+ let attempted=false;
+ try{
+  const r=await query(false);
+  if(!current())return;
+  publish(r,true);
+ }catch(e){
+  if(!current())return;
+  if(!allowRetry||hasHint())throw e;
+  attempted=true;
+  onRetry?.();
+  await recover();
+  if(!current())return;
+  const r=await query(true);
+  if(current())publish(r,true);
+ }
+ if(!attempted&&allowRetry&&current()&&!hasHint()){
+  onRetry?.();
+  const r=await query(true);
+  if(current())publish(r,true);
+ }
+}
 function run(){
  cancel();clear();$('suggestion').textContent='';$('lastGrade').textContent=settings.grade?gradeText:'';$('opponentGrade').textContent=settings.gradeOpponent?opponentText:'';
  if(!port||!snapshot||!position||!boardReady)return;
@@ -173,11 +196,25 @@ function run(){
     const remember=records=>{if(worker===w&&!w.closed)cacheRoot(fen,records);};
     // Critical mode uses a single principal variation and publishes the first
     // legal Stockfish result; normal analysis retains the original MultiPV path.
-    const searchOptions={fast:instant||timed,current,deadline:timed?deadline-180:null};
-    const r=limited?await w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?150:settings.seconds*1000,targetElo,{instant,fast:timed,current,deadline:searchOptions.deadline}):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,searchOptions),null,null):timed?cvWebComparable(await w.search(fen,settings.depth,settings.seconds*1000,2,undefined,progress,remember,8,searchOptions),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
+    const query=async(recovery)=>{
+     const searchOptions={fast:instant||timed||recovery,current,deadline:timed&&!recovery?deadline-180:null,minimumSearchMs:settings.autoMove?250:1};
+     const budget=recovery?Math.min(1000,settings.seconds*1000):settings.seconds*1000;
+     if(limited)return w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?(recovery?Math.min(350,budget):150):budget,targetElo,{...searchOptions,instant});
+     if(instant)return cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,searchOptions),null,null);
+     if(timed||recovery)return cvWebComparable(await w.search(fen,settings.depth,budget,2,undefined,progress,remember,8,searchOptions),null,null);
+     return w.analyze(fen,settings.depth,budget,null,progress,remember);
+    };
+    await cvMobileFindRecommendation({
+     query,publish,current,hasHint:()=>!!hint,allowRetry:settings.autoMove,
+     onRetry:()=>{$('engine').textContent='Stockfish · Pemulihan analisis';},
+     recover:async()=>{
+      if(!current())return;
+      if(worker===w){w.close();worker=null;engineInit=null;engineConfig='';}
+      w=await getEngine();
+     }
+    });
     if(!current())return;
-    publish(r,true);
-    if(!hint){$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';if(settings.autoMove&&cvCandidateUrl(boundUrl))port?.postMessage({type:'practice-status',key:snapshot.key,text:'Stockfish belum memberi langkah legal. Periksa pengaturan engine.'});}
+    if(!hint){$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';if(settings.autoMove&&cvCandidateUrl(boundUrl))port?.postMessage({type:'practice-status',key:snapshot.key,text:'Stockfish belum menghasilkan rekomendasi valid setelah pemulihan. Periksa engine.'});}
    }
    for(const task of tasks){
     if(instant||(timed&&searchHint)||settings.seconds<=1||id!==serial)break;
