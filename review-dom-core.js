@@ -245,3 +245,15 @@ function cvShortcutEvent(e,type){
  return null;
 }
 function cvShortcutLabel(v){if(!cvShortcutValid(v)||v==='off')return 'Nonaktif';const [type,m,...rest]=v.split(':'),key=rest.join(':'),mods=[['Ctrl',1],['Alt',2],['Shift',4],['Meta',8]].filter(x=>Number(m)&x[1]).map(x=>x[0]);const name=type==='m'?['Klik kiri','Klik tengah','Klik kanan','Mouse Back','Mouse Forward'][Number(key)]:type==='w'?{u:'Scroll atas',d:'Scroll bawah',l:'Scroll kiri',r:'Scroll kanan'}[key]:({control:'Ctrl',alt:'Alt',shift:'Shift',meta:'Meta',' ':'Space'}[key]||key.toUpperCase());return [...mods,name].join(' + ');}
+
+// Floating controls are limited to explicit practice pages. No live or rated game IDs.
+function cvMobileHudRoute(url){
+ try{
+  const u=new URL(url);
+  if(u.protocol!=='https:'||u.username||u.password)return false;
+  if(/^(?:(?:www|m)\.)?chess\.com$/i.test(u.hostname))return /^\/play\/computer(?:\/[a-z0-9._-]+)?\/?$/i.test(u.pathname);
+  if(/^(?:www\.)?worldchess\.com$/i.test(u.hostname))return /^\/game\//i.test(u.pathname);
+  if(/^(?:www\.)?lichess\.org$/i.test(u.hostname))return /^\/practice(?:\/|$)/i.test(u.pathname);
+  return false;
+ }catch{return false;}
+}

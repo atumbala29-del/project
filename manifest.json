@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chess Vision Studio Mobile",
-  "version": "1.3.29",
+  "version": "1.3.30",
   "description": "Local Stockfish practice analysis and board assistant.",
   "permissions": [
     "activeTab",
@@ -44,6 +44,7 @@
       "js": [
         "review-dom-core.js",
         "worldchess-adapter.js",
+        "mobile-hud.js",
         "review-dom-bridge.js"
       ],
       "run_at": "document_idle"

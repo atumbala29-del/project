@@ -240,7 +240,7 @@ async function connect(tab,settings,resume=false,shortcut=false){
  if(!tab?.id||!cvCandidateUrl(tab.url||''))throw Error('Buka halaman Chess.com, World Chess, atau Lichess, lalu Hubungkan papan.');
  await ensureHost(tab.id);
  const old=await host('state');
- if(!resume)await chrome.scripting.executeScript({target:{tabId:tab.id},files:['review-dom-core.js','worldchess-adapter.js','review-dom-bridge.js']}).catch(()=>{});
+ if(!resume)await chrome.scripting.executeScript({target:{tabId:tab.id},files:['review-dom-core.js','worldchess-adapter.js','mobile-hud.js','review-dom-bridge.js']}).catch(()=>{});
  if(cvWorldGameRoute(tab.url||'')){
   const probe=await board(tab.id,'probe');
   if(!probe?.ok)throw Error(probe?.error||'Papan World Chess belum terverifikasi.');
@@ -388,6 +388,48 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
    }
    if(['settings','confirm','pattern'].includes(msg.action))return host(msg.action,{settings:msg.settings,fen:msg.fen,index:msg.index});
   }
+  if(fromBoard&&msg.action==='hud-control'&&sender.frameId===0){
+   return sessionAction(async()=>{
+    const tab=await cvActivePracticeTab(sender.tab.id);
+    if(!tab||tab.url!==sender.url||!cvMobileHudRoute(tab.url)||!['connect','auto'].includes(msg.kind)||typeof msg.enabled!=='boolean')return {ok:false,error:'Kontrol hanya tersedia di halaman latihan yang aktif.'};
+    if(cvWorldGameRoute(tab.url)){
+     const probe=await board(tab.id,'probe');
+     if(!probe?.ok)return {ok:false,error:probe?.error||'Mode latihan belum terverifikasi.'};
+    }
+    const st=await hasHost()?await host('state'):{};
+    const connected=activeSession?.tabId===tab.id&&activeSession?.url===tab.url;
+    if(msg.kind==='connect'){
+     if(!msg.enabled){
+      if(!connected&&st?.tabId!==tab.id)return {ok:true};
+      autoMoveState.enabled=false;
+      if(userBaseSettings)userBaseSettings.autoMove=false;
+      return stopSession();
+     }
+     const saved=await chrome.storage.local.get('cv-mobile-panel-settings').catch(()=>({}));
+     const settings={...(st?.settings||{}),...(userBaseSettings||{}),...(saved['cv-mobile-panel-settings']||{}),autoMove:false};
+     autoMoveState.enabled=false;
+     return connect(tab,settings,false,false);
+    }
+    if(!connected)return {ok:false,error:'Tekan Play untuk menghubungkan papan terlebih dahulu.'};
+    const previous=autoMoveState.enabled;
+    autoMoveState.enabled=msg.enabled;
+    if(userBaseSettings)userBaseSettings.autoMove=msg.enabled;
+    const dyn=resolveDynamicHostSettings(lastClockSeconds,st?.settings);
+    try{
+     const accepted=await board(tab.id,'local-auto',{subAction:'set',...autoMoveState});
+     if(!accepted?.ok)throw Error(accepted?.error||'Auto Move tidak dapat diterapkan.');
+     const result=await host('settings',{settings:dyn.settings});
+     if(!result?.ok)throw Error(result?.error||'Stockfish belum siap.');
+     activeSession.settings=dyn.settings;appliedStockfishTier=dyn.tier;
+     return {ok:true,enabled:msg.enabled};
+    }catch(e){
+     autoMoveState.enabled=previous;
+     if(userBaseSettings)userBaseSettings.autoMove=previous;
+     await board(tab.id,'local-auto',{subAction:'set',...autoMoveState});
+     throw e;
+    }
+   });
+  }
   if(fromBoard&&msg.action==='watchdog-recover'&&sender.frameId===0){
    if(activeSession&&activeSession.tabId===sender.tab.id){
     await recoverHost();
@@ -493,6 +535,6 @@ chrome.tabs.onUpdated.addListener((id,change,tab)=>{
   host('ended',{tabId:id});
  }
  if(change.status==='complete'&&cvShortcutSite(tab?.url||'')){
-  chrome.scripting.executeScript({target:{tabId:id},files:['review-dom-core.js','worldchess-adapter.js','review-dom-bridge.js']}).catch(()=>{});
+  chrome.scripting.executeScript({target:{tabId:id},files:['review-dom-core.js','worldchess-adapter.js','mobile-hud.js','review-dom-bridge.js']}).catch(()=>{});
  }
 });

@@ -105,3 +105,6 @@ Branch mobile targets the experimental Kribo ARM64 Chromium 160 build. Install t
 
 ### Download without Actions artifact storage
 The workflow validates the complete source ZIP locally. Download the mobile branch through https://github.com/atumbala29-del/project/archive/refs/heads/mobile.zip or use the exact commit ZIP link in the successful workflow summary. This archive includes all tracked extension assets; no additional build or artifact upload is needed. GitHub authentication is required because the repository is private.
+
+## V1.3.30 Mobile floating controls
+The full configuration remains in the extension popup. On supported computer practice pages, a small floating toggle expands into Play/Pause (Connect/Disconnect), Run (Auto Move), and Minimize. Green indicates an active control. Run requires a connected session. Minimizing only hides the controls; Disconnect stops the session. The controller shares the extension's saved settings, uses existing session/engine methods, and does not change input dispatch or the engine algorithm. The floating control is restricted to Chess.com computer practice, verified non-rated World Chess practice, and Lichess practice pages. It does not appear on live game IDs. Kribo device testing remains required.

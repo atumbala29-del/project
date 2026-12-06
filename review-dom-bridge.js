@@ -1,6 +1,5 @@
 'use strict';
 (()=>{
- document.getElementById('cv-mobile-hud')?.remove();
  if(!cvShortcutSite(location.href)||globalThis.cvReviewBridgeReady)return;
  globalThis.cvReviewBridgeReady=true;
  let connection=false,overlay=null,timer=null,stable='',count=0,last='',lastHistoryKey='',lastClockTier='',stableSince=0,moveTiming=null,lastMoveDeadline=null,committed=null,held=null,invalidSince=0,retry=false,sessionUrl='',repeatKey='off',repeatArmed=false,repeatPosition='',voiceBusy=false,boundUrl='',shortcuts=cvShortcutSettings({}),keyArmed=null,mouseArmed=null,lastWheel=0,eventGeneration=0,sessionToken='',autoMove={enabled:false,maxDelay:5,dynamicTimer:true,dynamicThreshold:30},lastAutoMoveKey='',autoMoveTimer=null,pendingAutoArrow=null,pendingAutoKey='',pendingAutoInstant=false,pendingAutoDeadline=null,autoMoveJob=null,autoMoveIssue='',trustedMoving=false,keepAlivePort=null,keepAliveTimer=null,paintWatchdog=null,recoveringNow=false,cachedMoveHistory=[];
@@ -805,5 +804,11 @@
  window.addEventListener('popstate',()=>{stable=last=lastHistoryKey='';count=0;invalidSince=0;});
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){loadShortcuts();if(connection){retry=true;tick();}}});
  loadShortcuts();
+ const hudEligible=()=>cvMobileHudRoute(location.href)&&cvCandidateUrl(location.href)&&(!cvWorldGameRoute(location.href)||cvWorldPracticeUi());
+ globalThis.cvMountMobileHud?.({
+  eligible:hudEligible,
+  state:()=>({connected:connection&&boundUrl===location.href,automatic:autoMove.enabled}),
+  action:kind=>safeSend({target:'cv-bg',action:'hud-control',kind,enabled:kind==='connect'?!connection:!autoMove.enabled})
+ });
  window.addEventListener('pagehide',stop);
 })();

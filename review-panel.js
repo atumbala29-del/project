@@ -5,7 +5,12 @@ const thresholdChoices=[10,15,20,30,45,60];
 const settings={strengthMode:'maximum',elo:2000,hint:true,hintMode:'realtime',hintArrow:true,hintVoice:false,voiceRepeatKey:'k:0:control',connectKey:'k:6:c',disconnectKey:'k:6:d',voiceFormat:'detail',voiceName:'auto-id',grade:true,gradeOpponent:false,threat:true,ownThreat:true,tactics:true,threads:Math.min(2,maxThreads),hash:64,depth:20,seconds:5,autoMove:false,autoMoveMaxDelay:5,dynamicTimer:true,dynamicThreshold:30};
 const choices={threads:Array.from({length:maxThreads},(_,i)=>i+1),hash:[32,64,128,256,512,1024],depth:[8,12,15,20,25,30,35,40,50],seconds:[2,5,10,20,40,60,120]};
 try{const s=JSON.parse(localStorage.getItem('cv-review-panel-settings')||'{}');for(const k of Object.keys(settings))if(typeof settings[k]==='boolean'?typeof s[k]==='boolean':k==='voiceName'?typeof s[k]==='string'&&/^google\b/i.test(s[k])&&!/\b(?:male|pria|english)\b/i.test(s[k])&&s[k].length<=256:k==='strengthMode'?['maximum','elo'].includes(s[k]):k==='elo'?cvValidElo(s[k]):k==='voiceFormat'?['detail','coordinates'].includes(s[k]):k==='hintMode'?['realtime','adaptive','final'].includes(s[k]):k==='autoMoveMaxDelay'?delayChoices.includes(Number(s[k])):k==='dynamicThreshold'?thresholdChoices.includes(Number(s[k])):choices[k]?.includes(s[k]))settings[k]=(k==='autoMoveMaxDelay'||k==='dynamicThreshold')?Number(s[k]):s[k];Object.assign(settings,cvShortcutSettings(s));}catch{}
-const send=(action,data={})=>chrome.runtime.sendMessage({target:'cv-bg',action,...data});
+const saveMobilePreferences=()=>chrome.storage.local.set({'cv-mobile-panel-settings':{...settings,autoMove:false}}).catch(()=>{});
+const send=async(action,data={})=>{
+ if(data.settings)await saveMobilePreferences();
+ return chrome.runtime.sendMessage({target:'cv-bg',action,...data});
+};
+saveMobilePreferences();
 for(const [k,a] of Object.entries(choices))for(const n of a)$(k).add(new Option(n,n));
 for(const k of Object.keys(settings)){const e=$(k);if(!e||k in CV_SHORTCUT_DEFAULTS||k==='strengthMode'||k==='elo')continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));send('settings',{settings}).catch(()=>{});};}
 function renderStrength(){
@@ -138,6 +143,7 @@ async function refreshLocalAuto(){
   if(dynEl)dynEl.disabled=!available;
   if(thrEl)thrEl.disabled=!available||!settings.dynamicTimer;
   $('localAutoMove').checked=available&&!!r.enabled;
+  settings.autoMove=available&&!!r.enabled;
   if(delayEl)delayEl.value=String(settings.autoMoveMaxDelay);
   if(dynEl)dynEl.checked=!!settings.dynamicTimer;
   if(thrEl)thrEl.value=String(settings.dynamicThreshold);
