@@ -46,10 +46,11 @@
   healthPending=true;lastHealthCheck=Date.now();
   const generation=eventGeneration,token=sessionToken;
   try{
-   const r=await safeSend({target:'cv-bg',action:'session-health',sessionToken:token});
+   let deadline;
+   const r=await Promise.race([safeSend({target:'cv-bg',action:'session-health',sessionToken:token}),new Promise(resolve=>{deadline=setTimeout(()=>resolve({ok:false,error:'Pemeriksaan host melewati batas waktu.'}),8000);})]).finally(()=>clearTimeout(deadline));
    if(generation!==eventGeneration||token!==sessionToken)return;
    if(r?.disconnected){stop(true);sessionIssue=r.error||'Sesi terputus. Hubungkan kembali.';}
-   else sessionIssue=r?.ok?'':r?.error||'Status host belum dapat dikonfirmasi.';
+   else sessionIssue=r?.recovering?'Host sedang dipulihkan.':r?.ok?'':r?.error||'Status host belum dapat dikonfirmasi.';
   }catch(e){if(generation===eventGeneration)sessionIssue='Komunikasi dengan host terputus.';}
   finally{healthPending=false;}
  }

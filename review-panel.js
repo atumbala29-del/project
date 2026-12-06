@@ -105,11 +105,11 @@ function setupAutoMoveControls(){
  return {delayEl:$('localAutoDelay'),dynEl:$('localAutoDynamic'),thrEl:$('localAutoThreshold')};
 }
 setupAutoMoveControls();
-let editingFen=false,busy=false,patternKey='',localError='';
+let editingFen=false,busy=false,refreshPending=false,patternKey='',localError='';
 $('fen').oninput=()=>editingFen=true;
 async function refresh(){
- if(busy)return;
- try{const s=await send('state');if(!s?.ok){$('status').textContent=s?.error||'Host belum siap.';$('engine').textContent='Status engine tidak terkonfirmasi';return;}
+ if(busy||refreshPending)return;refreshPending=true;
+ try{const s=await send('state');if(busy)return;if(!s?.ok){$('status').textContent=s?.error||'Host belum siap.';$('engine').textContent='Status engine tidak terkonfirmasi';$('attach').disabled=false;$('disconnect').disabled=false;$('confirm').disabled=true;return;}
  $('disconnect').disabled=s.tabId==null;$('attach').disabled=s.tabId!=null;$('confirm').disabled=!s.ready;
  if(s.tabId!=null)localError='';
  if(!localError)$('status').textContent=s.status||'Belum terhubung';
@@ -117,7 +117,7 @@ async function refresh(){
  for(const k of ['status','engine','suggestion','lastGrade','opponentGrade'])$(k).textContent=s[k]||'';
  if(!editingFen)$('fen').value=s.fen||'';
  const key=JSON.stringify(s.patterns||[]);if(key!==patternKey){patternKey=key;$('patterns').textContent='';(s.patterns||[]).forEach((x,i)=>{const b=document.createElement('button');b.textContent=x;b.onclick=()=>send('pattern',{index:i});$('patterns').append(b);});}
- }catch{}
+ }catch(e){$('status').textContent=e.message||'Status host tidak tersedia.';}finally{refreshPending=false;}
 }
 $('attach').onclick=async()=>{busy=true;localError='';$('attach').disabled=true;$('status').textContent='Menghubungkan papan…';try{const r=await send('attach',{settings});if(!r?.ok)throw Error(r?.error||'Koneksi gagal');editingFen=false;}catch(e){localError=e.message;$('status').textContent=localError;}finally{busy=false;$('attach').disabled=false;refresh();}};
 $('disconnect').onclick=async()=>{try{const tab=await localStudioTab();if(tab)await localStudioMessage(tab,'set',{enabled:false,side:'player',maxDelay:settings.autoMoveMaxDelay});}catch{}localError='';await send('stop');$('status').textContent='Papan dilepas.';$('engine').textContent='Belum terhubung';for(const k of ['fen','suggestion','lastGrade','opponentGrade','patterns']){if(k==='fen')$(k).value='';else $(k).textContent='';}editingFen=false;refresh();refreshLocalAuto();};

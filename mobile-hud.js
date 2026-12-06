@@ -44,7 +44,8 @@
    if(!e.isTrusted||busy||!eligible())return;
    busy=true;note='';render();
    try{
-    const response=await action(kind);
+    let deadline;
+    const response=await Promise.race([action(kind),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('Respons belum diterima. Periksa status sesi; jangan ulangi input.')),90000);})]).finally(()=>clearTimeout(deadline));
     if(!response?.ok)throw Error(response?.error||'Aksi gagal.');
    }catch(err){note=String(err?.message||err).slice(0,180);}
    finally{busy=false;render();}

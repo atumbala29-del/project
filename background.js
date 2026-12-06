@@ -384,14 +384,22 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     return sessionAction(()=>connect(tab,msg.settings));
    }
    if(msg.action==='state'){
-    if(!await hasHost())return {ok:true,tabId:null,ready:false,status:'Belum terhubung',engine:'Belum terhubung'};
+    if(recoveringHost||creating)return {ok:true,tabId:activeSession?.tabId??null,ready:false,status:'Memeriksa host Stockfish…',engine:'Sedang memulihkan sesi'};
+    if(!await hasHost())return activeSession?{ok:false,error:'Host Stockfish terputus. Hubungkan kembali.'}:{ok:true,tabId:null,ready:false,status:'Belum terhubung',engine:'Belum terhubung'};
     const st=await hostRaw('state');
     if(!st?.ok)return {ok:false,error:'Host Stockfish tidak merespons. Periksa koneksi.'};
     if(st.tabId!=null&&!activeSession)return {ok:true,tabId:null,ready:false,status:'Sesi lama tidak terverifikasi. Hubungkan kembali.',engine:'Belum terhubung'};
     return st;
    }
    if(msg.action==='stop')return sessionAction(stopSession);
-   if(msg.action==='local-auto'&&msg.subAction==='state'&&!await hasHost())return {ok:true,...autoMoveState,enabled:false,status:'Belum terhubung'};
+   if(msg.action==='local-auto'&&msg.subAction==='state'){
+    const tab=msg.tabId!=null?await chrome.tabs.get(msg.tabId).catch(()=>null):await activeTab();
+    if(!tab?.id||!cvCandidateUrl(tab.url||''))return {ok:false,error:'Buka halaman catur yang didukung.'};
+    if(activeSession?.tabId!==tab.id)return {ok:true,...autoMoveState,enabled:false,status:'Belum terhubung'};
+    const live=await board(tab.id,'local-auto',{subAction:'state'},2000);
+    if(!live?.ok)return {ok:false,error:live?.error||'Status papan belum terkonfirmasi.'};
+    return {...autoMoveState,...live,status:live.issue||autoMoveStatusText({...autoMoveState,...live})};
+   }
    if(msg.action==='settings'&&!activeSession&&!await hasHost()){
     userBaseSettings={...msg.settings};syncAutoMoveConfig({...msg.settings,autoMove:false});
     await refreshShortcutPages(msg.settings);return {ok:true};
@@ -421,12 +429,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
      await persistSession();
      return {ok:true,...autoMoveState,status:autoMoveStatusText(autoMoveState)};
     }
-    // State poll is read-only.
-    if((activeSession?.tabId??st?.tabId)===tab.id){
-     const r=await board(tab.id,'local-auto',{subAction:'state'});
-     if(r?.ok)return {...autoMoveState,...r,status:r.issue||autoMoveStatusText({...autoMoveState,...r})};
-    }
-    return {ok:true,...autoMoveState,status:autoMoveState.enabled?'Auto Move siap · Klik Connect untuk mulai.':'Siap diaktifkan di Chess.com, World Chess, atau Lichess.'};
+    return {ok:false,error:'Aksi pengaturan tidak dikenal.'};
    }
    if(msg.action==='panel-shortcut'){
     return sessionAction(async()=>{
@@ -505,8 +508,12 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   if(fromBoard&&msg.action==='watchdog-recover'&&sender.frameId===0)return {ok:false};
   if(fromBoard&&msg.action==='session-health'&&sender.frameId===0){
    if(sender.id!==chrome.runtime.id||activeSession?.tabId!==sender.tab.id||!msg.sessionToken||activeSession.sessionToken!==msg.sessionToken)return {ok:false,disconnected:true,error:'Sesi tidak lagi tersedia.'};
+   const session=activeSession;
+   if(recoveringHost||creating)return {ok:true,recovering:true,ready:false};
    const st=await hostRaw('state',{},1500);
-   if(st?.ok&&st.tabId===activeSession?.tabId&&st.sessionToken===msg.sessionToken)return {ok:true,engine:st.engine,ready:st.ready};
+   if(activeSession!==session)return {ok:false,disconnected:true,error:'Sesi telah berubah.'};
+   if(recoveringHost||creating)return {ok:true,recovering:true,ready:false};
+   if(st?.ok&&st.tabId===session.tabId&&st.sessionToken===msg.sessionToken)return {ok:true,engine:st.engine,ready:st.ready};
    if(st?.ok)return {ok:false,disconnected:true,error:'Host tidak memiliki sesi yang sama.'};
    return {ok:false,error:'Host Stockfish tidak merespons. Hubungkan kembali jika kendala berlanjut.'};
   }
