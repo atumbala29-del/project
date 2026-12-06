@@ -34,8 +34,21 @@ jobs:
           PY
       - name: Create extension ZIP
         run: git archive --format=zip --output=chess-vision-mobile.zip HEAD -- . ':(exclude).github'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: chess-vision-mobile
-          path: chess-vision-mobile.zip
-          retention-days: 14
+      - name: Verify ZIP integrity and publish source download link
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -tq chess-vision-mobile.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('chess-vision-mobile.zip') as archive:
+              assert 'manifest.json' in archive.namelist()
+              assert 'vendor/stockfish-19-single.js' in archive.namelist()
+              assert any(p.endswith('.wasm') for p in archive.namelist())
+          PY
+          {
+            echo '### Mobile extension validated'
+            echo 'The repository contains the complete unpacked extension, including Stockfish assets. No Actions artifact storage is required.'
+            echo "[Download ZIP for this exact commit](https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip)"
+            echo 'Extract the ZIP and select the directory containing manifest.json in Kribo.'
+          } >> "$GITHUB_STEP_SUMMARY"
