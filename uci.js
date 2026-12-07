@@ -80,8 +80,20 @@ class CvWebEngine{
   }finally{if(stopTimer!==null)clearTimeout(stopTimer);this.searching=false;}
  }
  async recommendMaximum(fen,depth,ms,onProgress,onRecords,options={}){
-  const records=await this.search(fen,depth,ms,1,undefined,onProgress,onRecords,8,{fast:true,current:options.current,deadline:options.deadline,minimumMs:options.instant?500:1000});
-  return cvWebSelectedMove(records);
+  // Only spend search capacity on a second PV when a meaningful comparison
+  // is possible. Critical time retains the original single-PV fast path.
+  const available=Number.isFinite(options.deadline)?Math.min(ms,options.deadline-Date.now()):ms;
+  const multi=!options.instant&&depth>=12&&available>=1200?2:1;
+  const records=await this.search(fen,depth,ms,multi,undefined,onProgress,onRecords,8,{fast:true,current:options.current,deadline:options.deadline,minimumMs:options.instant?500:1000});
+  const selected=cvWebSelectedMove(records);
+  if(!selected||multi!==2)return selected;
+  // A brilliant candidate must be the actual final bestmove and have a
+  // distinct, same-depth second PV. Never replace bestmove with a sacrifice.
+  const row=records.get(selected.depth),first=row?.get(1),second=row?.get(2);
+  if(selected.depth>=12&&first?.move===selected.best&&second&&second.move!==selected.best&&Number.isFinite(second.score)&&first.score>=second.score){
+   return {...selected,secondMove:second.move,secondScore:second.score};
+  }
+  return selected;
  }
  async recommendLimited(fen,depth,ms,elo,options={}){
   const fast=options.instant===true||options.fast===true;
