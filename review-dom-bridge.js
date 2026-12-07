@@ -236,40 +236,82 @@
   if(Date.now()>=deadline){autoMoveIssue='Input tidak mengubah papan. Nonaktifkan lalu aktifkan Auto Move untuk mencoba ulang.';finishAutoMove(job);return;}
   moveLater(job,60,()=>finishAfterPosition(job,deadline));
  }
- // Restore the promotion-menu input sequence without repeating the board drag.
- function promotionCompleted(job,moveColor){
-  const cur=boardSnapshot(),queen=moveColor==='w'?'Q':'q';
-  return !!cur&&cur.key!==job.key&&pieceAtSquare(cur.placement,job.from)!==job.piece&&pieceAtSquare(cur.placement,job.to)===queen;
+ // Restore the original promotion input sequence and bounded retries.
+ function clickPromotionTarget(el,fallbackX,fallbackY){
+  const r=el?.getBoundingClientRect?.();
+  const x=(r&&r.width>0)?r.left+r.width/2:fallbackX;
+  const y=(r&&r.height>0)?r.top+r.height/2:fallbackY;
+  const target=el||deepElementFromPoint(x,y);
+  if(!target)return;
+  sendPtr(target,'pointerdown',x,y,1);
+  sendMouse(target,'mousedown',x,y,1);
+  sendPtr(target,'pointerup',x,y,0);
+  sendMouse(target,'mouseup',x,y,0);
+  sendMouse(target,'click',x,y,0);
+  try{target.click?.();}catch{}
  }
- function clickPromotionTarget(target,job,moveColor){
-  const r=target.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-  const active=()=>moveJobCurrent(job)&&target.isConnected!==false&&isVisibleBox(target)&&!promotionCompleted(job,moveColor);
-  // A choice can be consumed on pointerdown, mousedown, pointerup or click.
-  // Stop immediately once the menu closes or the promotion is confirmed.
-  for(const [send,type,buttons] of [[sendPtr,'pointerdown',1],[sendMouse,'mousedown',1],[sendPtr,'pointerup',0],[sendMouse,'mouseup',0],[sendMouse,'click',0]]){
-   if(!active())return;
-   send(target,type,x,y,buttons);
-  }
+ function resolvePromotionToQueen(job,moveColor,toX,toY){
+  let attempts=0;
+  const step=()=>{
+   if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
+   const cur=boardSnapshot(),queen=moveColor==='w'?'Q':'q';
+   if(cur&&cur.key!==job.key&&pieceAtSquare(cur.placement,job.from)!==job.piece&&pieceAtSquare(cur.placement,job.to)===queen){autoMoveIssue='';finishAutoMove(job);return;}
+   const promoEl=findPromotionElement(moveColor,toX,toY);
+   clickPromotionTarget(promoEl,toX,toY);
+   if(++attempts<6){moveLater(job,90,step);return;}
+   moveLater(job,90,()=>{
+    const next=boardSnapshot();
+    if(next&&pieceAtSquare(next.placement,job.to)===queen){autoMoveIssue='';}
+    else autoMoveIssue='Promosi otomatis ke ratu belum terkonfirmasi.';
+    finishAutoMove(job);
+   });
+  };
+  moveLater(job,50,step);
  }
- function resolvePromotionOnce(job,moveColor,toX,toY,deadline=Date.now()+2500){
-  if(!moveJobCurrent(job)){finishAutoMove(job,true);return;}
-  if(promotionCompleted(job,moveColor)){autoMoveIssue='';finishAutoMove(job);return;}
-  if(!job.promotionSelected){
-   const target=findPromotionElement(moveColor,toX,toY);
-   if(target){
-    job.promotionSelected=true;
-    clickPromotionTarget(target,job,moveColor);
-   }
+ function executePromotionMove(cur,job,fromX,fromY,toX,toY,moveColor){
+  const finish=()=>{job.release=null;resolvePromotionToQueen(job,moveColor,toX,toY);};
+  if(cvLichessRoute(location.href)){
+   const cFrom=deepElementFromPoint(fromX,fromY)||cur.board;
+   sendPtr(cFrom,'pointerdown',fromX,fromY,1);
+   sendMouse(cFrom,'mousedown',fromX,fromY,1);
+   sendPtr(cFrom,'pointerup',fromX,fromY,0);
+   sendMouse(cFrom,'mouseup',fromX,fromY,0);
+   sendMouse(cFrom,'click',fromX,fromY,0);
+   moveLater(job,65,()=>{
+    const cTo=deepElementFromPoint(toX,toY)||cur.board;
+    sendPtr(cTo,'pointerdown',toX,toY,1);
+    sendMouse(cTo,'mousedown',toX,toY,1);
+    sendPtr(cTo,'pointerup',toX,toY,0);
+    sendMouse(cTo,'mouseup',toX,toY,0);
+    sendMouse(cTo,'click',toX,toY,0);
+    finish();
+   });
+   return;
   }
-  if(promotionCompleted(job,moveColor)){autoMoveIssue='';finishAutoMove(job);return;}
-  if(Date.now()>=deadline){autoMoveIssue='Promosi otomatis ke ratu belum terkonfirmasi.';finishAutoMove(job);return;}
-  moveLater(job,60,()=>resolvePromotionOnce(job,moveColor,toX,toY,deadline));
+  const pFrom=deepElementFromPoint(fromX,fromY)||cur.board;
+  job.release=()=>{sendPtr(pFrom,'pointercancel',fromX,fromY,0);sendMouse(pFrom,'mouseup',fromX,fromY,0);};
+  sendPtr(pFrom,'pointerdown',fromX,fromY,1);
+  sendMouse(pFrom,'mousedown',fromX,fromY,1);
+  moveLater(job,35,()=>{
+   const midX=(fromX+toX)/2,midY=(fromY+toY)/2;
+   sendPtr(document,'pointermove',midX,midY,1);
+   sendMouse(document,'mousemove',midX,midY,1);
+   const pTo=deepElementFromPoint(toX,toY)||cur.board;
+   sendPtr(pTo,'pointermove',toX,toY,1);
+   sendMouse(pTo,'mousemove',toX,toY,1);
+   moveLater(job,35,()=>{
+    const pDrop=deepElementFromPoint(toX,toY)||cur.board;
+    sendPtr(pDrop,'pointerup',toX,toY,0);
+    sendMouse(pDrop,'mouseup',toX,toY,0);
+    finish();
+   });
+  });
  }
  function executeBoardMove(cur,job,fromCoord,toCoord,isPromotion,moveColor){
   const rect=cur.board.getBoundingClientRect();
   const fromX=rect.left+(fromCoord[0]+0.5)*(rect.width/8),fromY=rect.top+(fromCoord[1]+0.5)*(rect.height/8);
   const toX=rect.left+(toCoord[0]+0.5)*(rect.width/8),toY=rect.top+(toCoord[1]+0.5)*(rect.height/8);
-  const afterInput=()=>{job.release=null;if(isPromotion)resolvePromotionOnce(job,moveColor,toX,toY);else finishAfterPosition(job);};
+  const afterInput=()=>{job.release=null;finishAfterPosition(job);};
   if(cvLichessRoute(location.href)){
    const kbInput=Array.from(document.querySelectorAll('.keyboard-move input, input.mousetrap, input[placeholder*="move" i], input[placeholder*="gerakan" i]')).find(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&!el.disabled;});
    if(kbInput){
@@ -286,6 +328,7 @@
     return;
    }
   }
+  if(isPromotion){executePromotionMove(cur,job,fromX,fromY,toX,toY,moveColor);return;}
   // Select exactly one input family for this attempt. Never chain pointer, mouse, and click fallbacks.
   const mouse=cvLichessRoute(location.href);
   const send=mouse?sendMouse:sendPtr;
