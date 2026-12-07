@@ -66,7 +66,7 @@ class CvWebEngine{
   if(options.current&&!options.current())return records;
   // Recompute after UCI setup: the deadline includes time already spent.
   const bounded=Number.isFinite(options.deadline);
-  if(bounded)ms=Math.min(ms,Math.max(1,Math.floor(options.deadline-Date.now())));
+  if(bounded)ms=Math.min(ms,Math.max(Math.max(1,Number(options.minimumMs)||1),Math.floor(options.deadline-Date.now())));
   this.searching=true;this.interrupted=false;
   let stopTimer=null;
   try{
@@ -78,6 +78,10 @@ class CvWebEngine{
    records.bestmove=String(final).split(/\s+/)[1]||'';
    return records;
   }finally{if(stopTimer!==null)clearTimeout(stopTimer);this.searching=false;}
+ }
+ async recommendMaximum(fen,depth,ms,onProgress,onRecords,options={}){
+  const records=await this.search(fen,depth,ms,1,undefined,onProgress,onRecords,8,{fast:true,current:options.current,deadline:options.deadline,minimumMs:options.instant?500:1000});
+  return cvWebSelectedMove(records);
  }
  async recommendLimited(fen,depth,ms,elo,options={}){
   const fast=options.instant===true||options.fast===true;

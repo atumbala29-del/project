@@ -781,7 +781,7 @@
   if(msg.action==='paint'&&connection&&msg.sessionToken===sessionToken){
    const m=msg.message;
    if(m?.type==='marks'){reply({ok:true,painted:mark(m)===true});return;}
-   if(m?.type==='clear'){clearPaintWatchdog();clear();}
+   if(m?.type==='clear'){clearPaintWatchdog();if(m.cancelPendingAuto===true)clearPendingAutoMove();clear();}
    if(m?.type==='retry'){retry=true;tick();}
   }
   reply({ok:true});

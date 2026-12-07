@@ -12,7 +12,7 @@ for(const [k,a] of [['threads',Array.from({length:maxThreads},(_,i)=>i+1)],['has
 for(const k of Object.keys(settings)){const e=$(k);if(!e)continue;if(k==='voiceName'&&settings[k]!=='auto-id')e.add(new Option(settings[k],settings[k]));if(e.type==='checkbox')e.checked=settings[k];else e.value=String(settings[k]);e.onchange=()=>{settings[k]=e.type==='checkbox'?e.checked:['voiceRepeatKey','connectKey','disconnectKey','voiceName','voiceFormat','hintMode'].includes(k)?e.value:Number(e.value);try{localStorage.setItem('cv-review-panel-settings',JSON.stringify(settings));}catch{}run();};}
 function status(s){$('status').textContent=s;}
 function cancel(hard=false){serial++;punishCaptures=[];if(hard){if(worker)worker.close();worker=null;engineInit=null;engineConfig='';phase='';}else if((phase==='hint'||phase==='refine'||((settings.instant||settings.autoMove)&&(phase==='grade'||phase==='opponent-grade'))||(phase==='opponent-grade'&&!settings.gradeOpponent))&&worker)worker.stopSearch();hint=null;tacticalMark=null;}
-function clear(){try{port?.postMessage({type:'clear'});}catch{}}
+function clear(){try{port?.postMessage({type:'clear',cancelPendingAuto:settings.autoMove&&settings.strengthMode!=='elo'});}catch{}}
 function disconnect(){sessionToken='';resetHintLock();gradeMark=null;gradeCache.clear();rootCache.clear();lastPlayerStep=null;lastOpponentStep=null;opponentStep=null;opponentMark=null;opponentText='';patternItems=[];tabId=null;if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retryCount=0;attachSerial++;boardReady=false;$('confirm').disabled=true;cancel(true);clear();port=null;status('Papan dilepas.');snapshot=position=previous=lastVerified=null;gradeText='';$('disconnect').disabled=true;$('fen').value='';$('engine').textContent='Belum terhubung';$('suggestion').textContent='';$('lastGrade').textContent='';$('opponentGrade').textContent='';$('patterns').textContent='';}
 function placement(p){return toFen(p).split(' ')[0];}
 function validFen(fen){
@@ -55,7 +55,7 @@ function paint(){
  if(!finished&&settings.gradeOpponent)for(const capture of punishCaptures){marks.push({square:capture.source,kind:'capture-source'});marks.push({square:capture.target,kind:'capture-target'});}
  const recommendation=!finished&&settings.hint&&hint&&position.t===team?{from:square(hint.move[0]),to:square(hint.move[1]),brilliant:!!hint.brilliant,promotion:hint.move[2]||''}:null;
  const arrow=settings.hintArrow?recommendation:null;
- const autoMoveRecommendation=settings.autoMove?recommendation:null;
+ const autoMoveRecommendation=settings.autoMove&&(settings.strengthMode==='elo'||hint?.nativeFinal===true)?recommendation:null;
  const voice=settings.hintVoice&&recommendation?cvDomVoiceMove(position,hint.move,hint.notation):null;
  try{port.postMessage({type:'marks',key:snapshot.key,marks,arrow,autoMoveRecommendation,voice,voiceRepeatKey:settings.voiceRepeatKey,voiceName:settings.voiceName,voiceFormat:settings.voiceFormat,grade:settings.grade&&gradeMark&&position.b[index(gradeMark.square)]===gradeMark.piece?gradeMark:null,opponentGrade:settings.gradeOpponent&&opponentMark&&position.b[index(opponentMark.square)]===opponentMark.piece?opponentMark:null});}catch{}
 }
@@ -112,6 +112,18 @@ function cvLimitedHint(fen,result,elo){
   return {move,notation:san(p,move),score:Number.isFinite(result.bestScore)?result.bestScore:null,depth:Number.isInteger(result.depth)?result.depth:null,reason:'Pilihan asli Stockfish dengan target ELO '+elo+'.',line:replay.san,side:p.t,brilliant:null,limited:true,elo};
  }catch{return null;}
 }
+function cvMaximumFinalHint(fen,result){
+ if(!result)return null;
+ const scored=cvHintValidate(fen,result);
+ if(scored)return {...scored,nativeFinal:true};
+ // The final UCI move is authoritative, even when no matching score is available.
+ try{
+  const p=parseFen(fen),move=legal(p).find(m=>uc(m)===result.best);
+  if(!move)return null;
+  const notation=san(p,move);
+  return {move,notation,score:null,depth:null,reason:'Bestmove final Stockfish tanpa evaluasi yang cocok.',line:[notation],side:p.t,brilliant:null,nativeFinal:true};
+ }catch{return null;}
+}
 function run(){
  cancel();clear();$('suggestion').textContent='';$('lastGrade').textContent=settings.grade?gradeText:'';$('opponentGrade').textContent=settings.gradeOpponent?opponentText:'';
  if(!port||!snapshot||!position||!boardReady)return;
@@ -119,9 +131,9 @@ function run(){
  const id=serial,p=position,prev=previous,instant=settings.instant===true;
  const deadline=settings.autoMove&&Number.isFinite(snapshot.moveDeadline)?snapshot.moveDeadline:null,timed=deadline!==null;
  const wantHint=settings.hint&&(settings.hintArrow||settings.hintVoice||settings.autoMove)&&p.t===snapshot.orientation&&legal(p).length>0&&!drawReason(p,null);
- const limited=settings.strengthMode==='elo',targetElo=settings.elo,finalMode=limited||settings.hintMode==='final',adaptiveMode=!limited&&settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
+ const limited=settings.strengthMode==='elo',maximumAuto=!limited&&settings.autoMove,targetElo=settings.elo,finalMode=limited||settings.hintMode==='final',adaptiveMode=!limited&&settings.hintMode==='adaptive',minHintDepth=Math.min(settings.depth,12),lockKey=hintPositionKey(p,snapshot);
  if(!finalMode||lockedHintKey!==lockKey)resetHintLock();
- if(finalMode&&wantHint&&lockedHint)hint=lockedHint;
+ if(finalMode&&wantHint&&lockedHint&&(!maximumAuto||lockedHint.nativeFinal===true))hint=lockedHint;
  const searchHint=wantHint&&!hint;
  const tasks=[{step:prev,opponent:false,enabled:settings.grade},{step:opponentStep,opponent:true,enabled:settings.gradeOpponent}].filter(x=>x.enabled&&x.step);
  gradeMark=null;opponentMark=null;
@@ -165,7 +177,7 @@ function run(){
     const current=()=>id===serial&&boardReady&&hintPositionKey(position,snapshot)===lockKey;
     const publish=(r,completed=false)=>{
      if(!current()||(finalMode&&!completed)||(adaptiveMode&&!completed&&(!r||r.depth<minHintDepth)))return;
-     const v=limited?cvLimitedHint(fen,r,targetElo):cvHintValidate(fen,r);if(!v)return;
+     const v=limited?cvLimitedHint(fen,r,targetElo):maximumAuto&&completed?cvMaximumFinalHint(fen,r):cvHintValidate(fen,r);if(!v)return;
      if(finalMode){lockedHintKey=lockKey;lockedHint=v;}
      hint=v;showHint();try{paint();}catch{}
     };
@@ -174,10 +186,10 @@ function run(){
     // Critical mode uses a single principal variation and publishes the first
     // legal Stockfish result; normal analysis retains the original MultiPV path.
     const searchOptions={fast:instant||timed,current,deadline:timed?deadline-180:null};
-    const r=limited?await w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?150:settings.seconds*1000,targetElo,{instant,fast:timed,current,deadline:searchOptions.deadline}):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,searchOptions),null,null):timed?cvWebComparable(await w.search(fen,settings.depth,settings.seconds*1000,2,undefined,progress,remember,8,searchOptions),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
+    const r=limited?await w.recommendLimited(fen,instant?Math.min(settings.depth,6):settings.depth,instant?150:settings.seconds*1000,targetElo,{instant,fast:timed,current,deadline:searchOptions.deadline}):maximumAuto?await w.recommendMaximum(fen,settings.depth,settings.seconds*1000,progress,remember,{instant,current,deadline:searchOptions.deadline}):instant?cvWebComparable(await w.search(fen,8,1000,1,undefined,progress,remember,1,searchOptions),null,null):timed?cvWebComparable(await w.search(fen,settings.depth,settings.seconds*1000,2,undefined,progress,remember,8,searchOptions),null,null):await w.analyze(fen,settings.depth,settings.seconds*1000,null,progress,remember);
     if(!current())return;
     publish(r,true);
-    if(!hint)$('suggestion').textContent='Belum ada rekomendasi yang tervalidasi';
+    if(!hint||(maximumAuto&&!hint.nativeFinal))$('suggestion').textContent='Belum ada rekomendasi final yang tervalidasi';
    }
    for(const task of tasks){
     if(instant||(timed&&searchHint)||settings.seconds<=1||id!==serial)break;
@@ -200,7 +212,7 @@ function applySettings(next){
  if(['maximum','elo'].includes(next.strengthMode)&&settings.strengthMode!==next.strengthMode){resetHintLock();settings.strengthMode=next.strengthMode;}
  if(cvValidElo(next.elo)&&settings.elo!==next.elo){resetHintLock();settings.elo=next.elo;}
  if(['realtime','adaptive','final'].includes(next.hintMode)&&settings.hintMode!==next.hintMode){resetHintLock();settings.hintMode=next.hintMode;}
- if(['depth','seconds','threads','hash'].some(k=>typeof next[k]==='number'&&next[k]!==settings[k])||(typeof next.instant==='boolean'&&next.instant!==settings.instant))resetHintLock();
+ if(['depth','seconds','threads','hash'].some(k=>typeof next[k]==='number'&&next[k]!==settings[k])||(typeof next.instant==='boolean'&&next.instant!==settings.instant)||(typeof next.autoMove==='boolean'&&next.autoMove!==settings.autoMove))resetHintLock();
  for(const k of ['autoMove','instant','hint','hintArrow','hintVoice','grade','gradeOpponent','threat','ownThreat','tactics'])if(typeof next[k]==='boolean')settings[k]=next[k];
  Object.assign(settings,cvShortcutSettings({...settings,...next}));if(['detail','coordinates'].includes(next.voiceFormat))settings.voiceFormat=next.voiceFormat;
  if(typeof next.voiceName==='string'&&next.voiceName.length<=256&&(next.voiceName==='auto-id'||(/^google\b/i.test(next.voiceName)&&!/\b(?:male|pria|english)\b/i.test(next.voiceName))))settings.voiceName=next.voiceName;

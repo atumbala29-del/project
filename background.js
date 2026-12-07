@@ -192,6 +192,7 @@ function resolveDynamicHostSettings(clockSeconds,fallbackSettings){
  const base=userBaseSettings||fallbackSettings||{};
  const hintForced=autoMoveState.enabled?true:base.hint;
  const automatic=!!autoMoveState.enabled;
+ const maximumAuto=automatic&&base.strengthMode!=='elo';
  const isAndroid=/Android/i.test(navigator.userAgent||'');
  const mobileCap=isAndroid?{hintMode:'realtime',depth:Math.min(Number(base.depth)||12,12),seconds:Math.min(Number(base.seconds)||2,2)}:{};
  if(!autoMoveState.dynamicTimer||typeof clockSeconds!=='number'||!Number.isFinite(clockSeconds)){
@@ -199,10 +200,10 @@ function resolveDynamicHostSettings(clockSeconds,fallbackSettings){
  }
  const thr=Math.max(5,Number(autoMoveState.dynamicThreshold)||30);
  if(clockSeconds<=thr){
-  return {tier:'critical',settings:{...base,hint:hintForced,autoMove:automatic,instant:true,hintMode:'realtime',depth:8,seconds:1}};
+  return {tier:'critical',settings:{...base,hint:hintForced,autoMove:automatic,instant:true,hintMode:'realtime',depth:maximumAuto?(Number(base.depth)||40):8,seconds:1}};
  }
  if(clockSeconds<=thr*2){
-  const midDepth=Math.min(Number(base.depth)||12,10);
+  const midDepth=maximumAuto?(Number(base.depth)||40):Math.min(Number(base.depth)||12,10);
   const midSeconds=Math.min(Number(base.seconds)||2,2);
   return {tier:'medium',settings:{...base,hint:hintForced,autoMove:automatic,instant:false,hintMode:'realtime',depth:midDepth,seconds:midSeconds}};
  }
